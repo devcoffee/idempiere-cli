@@ -157,7 +157,7 @@ public class IdeCommand {
                 defaultValue = ".")
         Path targetDir;
 
-        @Option(names = {"--global"}, description = "Install idempiere-cli-dev-debug skill globally into ~/.agents/skills/ (works across all repos without modifying tracked files)")
+        @Option(names = {"--global"}, description = "Install idempiere-cli-dev-debug skill globally into ~/.agents/skills/ and Antigravity always_on rule into ~/.gemini/config/rules/ (works across all repos without modifying tracked files)")
         boolean globalInstall;
 
         @Option(names = {"--append"}, description = "Append/update a fenced idempiere-cli section inside an existing AGENTS.md instead of skipping or overwriting")
@@ -242,7 +242,7 @@ public class IdeCommand {
             }
         }
 
-        private int installGlobalSkill(Path userHome) throws Exception {
+        public int installGlobalSkill(Path userHome) throws Exception {
             Path agentsSkill = userHome.resolve(".agents/skills/idempiere-cli-dev-debug/SKILL.md");
             Files.createDirectories(agentsSkill.getParent());
             Files.writeString(agentsSkill, renderSkillMd(), StandardCharsets.UTF_8);
@@ -256,8 +256,40 @@ public class IdeCommand {
                 Files.writeString(claudeSkill, renderSkillMd(), StandardCharsets.UTF_8);
                 System.out.println("Installed global skill: " + claudeSkill);
             }
-            System.out.println("All AI agents reading ~/.agents/skills/ will now prefer idempiere-cli (idp) across every iDempiere repo.");
+
+            // Install Antigravity always_on global rule if ~/.gemini/config exists so it takes precedence over raw ./mvnw habits
+            Path geminiConfigDir = userHome.resolve(".gemini/config");
+            if (Files.isDirectory(geminiConfigDir)) {
+                Path geminiRule = geminiConfigDir.resolve("rules/idempiere-cli-dev-debug.md");
+                Files.createDirectories(geminiRule.getParent());
+                Files.writeString(geminiRule, renderAntigravityRuleMd(), StandardCharsets.UTF_8);
+                System.out.println("Installed global Antigravity rule (always_on): " + geminiRule);
+            }
+
+            System.out.println("All AI agents reading ~/.agents/skills/ (and Antigravity ~/.gemini/config/rules/) will now prefer idempiere-cli (idp) across every iDempiere repo.");
             return ExitCodes.SUCCESS;
+        }
+
+        public static String renderAntigravityRuleMd() {
+            return """
+                    ---
+                    trigger: always_on
+                    description: "Prefer idempiere-cli (idp) over raw ./mvnw or mvn commands when building, reloading, testing, or running iDempiere core and plugins"
+                    ---
+
+                    # iDempiere Build, Reload & Test Rule (`idp` / `idempiere-cli`)
+
+                    When working on any iDempiere core or plugin workspace where `idp` (or `idempiere-cli`) and `idempiere.dev.yaml` are available, **always prefer `idp` over raw `./mvnw` or `mvn` commands**:
+
+                    1. **Check runtime state first:** Run `idp reload --status` from the workspace root (the folder containing `idempiere.dev.yaml`).
+                    2. **If `Dev Watcher: ACTIVE`:** **Do NOT invoke `./mvnw` or `mvn` manually.** `idp dev --watch` already compiles (`tycho-compiler` + `tycho-ds`) and hot-reloads changed bundles automatically, and raw Maven will race with it. Wait briefly and re-run `idp reload --status` to confirm `[SUCCESS]` and `INSTALLED: 0`.
+                    3. **If Equinox is running without `--watch`:** Run `idp reload <bundle-id> --build` instead of raw `./mvnw`.
+                    4. **If no Equinox server is running:**
+                       - Run unit/OSGi tests with `idp test [TestClass#method] [--debug]`.
+                       - Run full core/plugin builds with `idp dev build` (`--core-only`, `--plugins-only`, `--clean`, `--offline`).
+                       - Boot the server with `idp dev --build` (or `idp dev --debug --watch`).
+                    5. Fall back to raw `./mvnw` only when `idp` is not installed, no `idempiere.dev.yaml` exists for the workspace, or a specialized Maven goal not covered by `idp` is explicitly requested.
+                    """;
         }
 
         /**

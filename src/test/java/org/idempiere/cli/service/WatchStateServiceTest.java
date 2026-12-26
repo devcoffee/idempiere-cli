@@ -25,7 +25,7 @@ class WatchStateServiceTest {
     WatchStateService watchStateService;
 
     @Test
-    void testWatchStateLifecycleFreshnessAndStaleCleanup(@TempDir Path tempDir) throws IOException {
+    void testWatchStateLifecycleFreshnessAndStaleCleanup(@TempDir Path tempDir) throws Exception {
         DevConfig config = new DevConfig();
         config.setConfigDir(tempDir);
 
@@ -88,5 +88,17 @@ class WatchStateServiceTest {
         assertEquals(1, updated.split(IdeCommand.AiInitSubcommand.BLOCK_START, -1).length - 1);
         assertTrue(updated.contains("idempiere-cli reload org.example.renamed --build"));
         assertFalse(updated.contains("org.example.plugin"));
+
+        // 8. Global install writes ~/.agents/skills/ and ~/.gemini/config/rules/ (always_on) when ~/.gemini/config exists
+        Path fakeHome = tempDir.resolve("home");
+        Files.createDirectories(fakeHome.resolve(".gemini/config"));
+        IdeCommand.AiInitSubcommand aiInit = new IdeCommand.AiInitSubcommand();
+        assertEquals(0, aiInit.installGlobalSkill(fakeHome));
+        assertTrue(Files.isRegularFile(fakeHome.resolve(".agents/skills/idempiere-cli-dev-debug/SKILL.md")));
+        Path antigravityRule = fakeHome.resolve(".gemini/config/rules/idempiere-cli-dev-debug.md");
+        assertTrue(Files.isRegularFile(antigravityRule));
+        String ruleContent = Files.readString(antigravityRule, StandardCharsets.UTF_8);
+        assertTrue(ruleContent.contains("trigger: always_on"));
+        assertTrue(ruleContent.contains("idp reload --status"));
     }
 }

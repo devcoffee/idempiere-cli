@@ -119,7 +119,7 @@ VS Code and VS Code-based AI editors (Antigravity, Cursor, Windsurf) use Eclipse
    - Backs up original `.classpath` and `.project` files once to `.idp/backups/`.
    - Resolves OSGi `Require-Bundle`, `Import-Package` (including split packages), `Fragment-Host`, attached fragments, and compile-only `org.osgi.service.component.annotations` into explicit `.classpath` entries across all core and plugin modules.
    - Strips `m2e` / `pde` builders and natures from `.project` so JDT LS does not run broken Maven imports, and creates `.settings/org.eclipse.jdt.core.prefs` pinned to Java `17` if missing so VS Code's bundled JDK cannot emit incompatible bytecode.
-   - Writes `.vscode/settings.json` (Java 17 runtime, `java.import.maven.enabled: false`, debug display settings), `.vscode/launch.json` (JDWP `5005` / `5006` with `stepFilters`), and `idempiere-dev.code-workspace`.
+   - Writes `.vscode/settings.json` (Java 17 runtime, `java.import.maven.enabled: false`, debug display settings), `.vscode/launch.json` (JDWP `5005` / `5006` with `stepFilters`, `"projectName": "idempiere-debug-all"`, and `"sourcePaths"`), `idempiere-dev.code-workspace`, and a zero-source synthetic debug umbrella project under `.idp/vscode-debug/` (`idempiere-debug-all`) referencing every synced workspace module so Watch, Debug Console evaluation, hovers, and conditional breakpoints work across all core and plugin bundles in one session.
 2. Open `idempiere-dev.code-workspace` (or the workspace folder) in VS Code / Antigravity.
 3. If JDT LS had stale cached errors from before running `idp ide sync --ide=vscode`, run **`Java: Clean Java Language Server Workspace`** -> **Reload and delete** once from the Command Palette (`Ctrl+Shift+P`).
 

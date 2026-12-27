@@ -59,6 +59,30 @@ class IdeSyncServiceTest {
                 "Manifest-Version: 1.0\nBundle-SymbolicName: org.eclipse.jetty.servlet-api.capability\nBundle-Version: 4.0.6\n"
                         + "Fragment-Host: org.eclipse.jetty.servlet-api\n"
                         + "Export-Package: javax.servlet.http;version=\"4.0.6\"\n");
+        Path timestampedLibFragmentJar = OsgiManifestReaderTest.createJarWithManifest(
+                pluginsDir.resolve("org.adempiere.base.libfragment_14.0.0.202612261444.jar"),
+                "Manifest-Version: 1.0\nBundle-SymbolicName: org.adempiere.base.libfragment\nBundle-Version: 14.0.0.202612261444\n"
+                        + "Fragment-Host: org.adempiere.base\n");
+
+        // Library-only local core fragment (no src/ or target/classes, only Bundle-ClassPath: ., lib/extra.jar)
+        Path libFragmentModule = idempiereRoot.resolve("org.adempiere.base.libfragment");
+        Files.createDirectories(libFragmentModule.resolve("META-INF"));
+        Files.createDirectories(libFragmentModule.resolve("lib"));
+        Path localExtraJar = OsgiManifestReaderTest.createJarWithManifest(
+                libFragmentModule.resolve("lib/extra.jar"),
+                "Manifest-Version: 1.0\n");
+        Files.writeString(libFragmentModule.resolve("META-INF/MANIFEST.MF"),
+                "Manifest-Version: 1.0\nBundle-SymbolicName: org.adempiere.base.libfragment\nBundle-Version: 14.0.0.qualifier\n"
+                        + "Fragment-Host: org.adempiere.base\nBundle-ClassPath: ., lib/extra.jar\n");
+        Files.writeString(libFragmentModule.resolve(".classpath"), """
+                <?xml version="1.0" encoding="UTF-8"?>
+                <classpath>
+                \t<classpathentry kind="con" path="org.eclipse.jdt.launching.JRE_CONTAINER"/>
+                \t<classpathentry kind="con" path="org.eclipse.pde.core.requiredPlugins"/>
+                \t<classpathentry exported="true" kind="lib" path="lib/extra.jar"/>
+                \t<classpathentry kind="output" path="bin"/>
+                </classpath>
+                """, StandardCharsets.UTF_8);
 
         // Provide a local core source module for org.adempiere.base (with src/ and PDE .classpath)
         Path baseModule = idempiereRoot.resolve("org.adempiere.base");
@@ -145,7 +169,7 @@ class IdeSyncServiceTest {
         // 3. Full sync (--ide=all) also rewrites .classpath/.project and generates VS Code + IDEA + Eclipse configs
         IdeSyncService.SyncResult syncResult = ideSyncService.sync(config, runtime, "all", "idempiere-dev.code-workspace");
 
-        assertEquals(2, syncResult.syncedClasspaths().size());
+        assertEquals(3, syncResult.syncedClasspaths().size());
         assertTrue(syncResult.unresolvedDependencies().isEmpty(),
                 "Expected all dependencies resolved, got: " + syncResult.unresolvedDependencies());
 
@@ -158,6 +182,10 @@ class IdeSyncServiceTest {
         assertFalse(syncedXml.contains("org.eclipse.pde.core.requiredPlugins"));
         assertTrue(syncedXml.contains(baseModule.resolve("target/classes").toAbsolutePath().toString()));
         assertTrue(syncedXml.contains("sourcepath=\"" + baseModule.resolve("src").toAbsolutePath() + "\""));
+        assertTrue(syncedXml.contains(localExtraJar.toAbsolutePath().toString()),
+                "Library-only local fragment should resolve to stable local lib/*.jar instead of timestamped product JAR");
+        assertFalse(syncedXml.contains(timestampedLibFragmentJar.getFileName().toString()),
+                "Timestamped product JAR must not be used when local Bundle-ClassPath JARs exist");
         assertTrue(syncedXml.contains(dsAnnotationsJar.toAbsolutePath().toString()),
                 "Compile-only OSGi DS annotations JAR should be included automatically");
         assertTrue(syncedXml.contains(gsonJar.toAbsolutePath().toString()));
@@ -169,9 +197,33 @@ class IdeSyncServiceTest {
         assertTrue(Files.isRegularFile(tempDir.resolve(".vscode/launch.json")));
         assertTrue(Files.isRegularFile(tempDir.resolve(".vscode/settings.json")));
         assertTrue(Files.isRegularFile(tempDir.resolve("idempiere-dev.code-workspace")));
-        assertTrue(Files.readString(tempDir.resolve(".vscode/launch.json")).contains("5005"));
-        assertTrue(Files.readString(tempDir.resolve(".vscode/launch.json")).contains("stepFilters"));
+        String launchJsonText = Files.readString(tempDir.resolve(".vscode/launch.json"));
+        assertTrue(launchJsonText.contains("5005"));
+        assertTrue(launchJsonText.contains("stepFilters"));
+        assertTrue(launchJsonText.contains("\"projectName\" : \"idempiere-debug-all\""));
+        assertTrue(launchJsonText.contains("\"sourcePaths\""));
+        assertTrue(launchJsonText.contains(baseModule.resolve("src").toAbsolutePath().toString()));
+        assertTrue(launchJsonText.contains(pluginDir.resolve("src").toAbsolutePath().toString()));
         assertTrue(Files.readString(tempDir.resolve(".vscode/settings.json")).contains("\"java.import.maven.enabled\" : false"));
+
+        // Verify synthetic VS Code debug umbrella project (.idp/vscode-debug)
+        Path debugProject = tempDir.resolve(".idp/vscode-debug/.project");
+        Path debugClasspath = tempDir.resolve(".idp/vscode-debug/.classpath");
+        assertTrue(Files.isRegularFile(debugProject));
+        assertTrue(Files.isRegularFile(debugClasspath));
+        String debugProjectXml = Files.readString(debugProject);
+        assertTrue(debugProjectXml.contains("<name>idempiere-debug-all</name>"));
+        assertTrue(debugProjectXml.contains("<project>org.adempiere.base</project>"));
+        assertTrue(debugProjectXml.contains("<project>org.example.myplugin</project>"));
+        String debugClasspathXml = Files.readString(debugClasspath);
+        assertTrue(debugClasspathXml.contains("kind=\"src\" path=\"/org.adempiere.base\""));
+        assertTrue(debugClasspathXml.contains("kind=\"src\" path=\"/org.example.myplugin\""));
+        assertTrue(debugClasspathXml.contains(gsonJar.toAbsolutePath().toString()));
+        assertFalse(debugClasspathXml.contains(baseModule.resolve("target/classes").toAbsolutePath().toString()),
+                "Umbrella project should reference local workspace modules as projects rather than duplicate target/classes libs");
+        String codeWsText = Files.readString(tempDir.resolve("idempiere-dev.code-workspace"));
+        assertTrue(codeWsText.contains(".idp/vscode-debug"));
+        assertTrue(codeWsText.contains("\"projectName\" : \"idempiere-debug-all\""));
 
         // Verify IntelliJ IDEA project, modules (.iml with sibling module ref), and remote debug configs
         assertTrue(Files.isRegularFile(tempDir.resolve(".idea/modules.xml")));
@@ -191,7 +243,7 @@ class IdeSyncServiceTest {
 
         // Verify restore brings back exact original PDE .classpath for both core and plugin
         IdeSyncService.RestoreResult restoreResult = ideSyncService.restore(config);
-        assertEquals(2, restoreResult.restoredFiles().size());
+        assertEquals(3, restoreResult.restoredFiles().size());
         assertEquals(originalBaseClasspath, Files.readString(baseClasspathFile, StandardCharsets.UTF_8));
         assertEquals(originalClasspath, Files.readString(classpathFile, StandardCharsets.UTF_8));
     }

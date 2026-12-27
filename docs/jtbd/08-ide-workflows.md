@@ -132,6 +132,8 @@ VS Code and VS Code-based AI editors (Antigravity, Cursor, Windsurf) use Eclipse
 3. **Before committing** changes in tracked Git repos (`idempiere/`, `idempiere-rest/`, `idempiere-mcp/`), restore the pristine PDE `.classpath` and `.project` files:
    ```bash
    idp ide restore
+   # Or reset tracked .classpath/.project directly from Git (also clears JDT LS .project mutations):
+   idp ide restore --git
    ```
 
 ---

@@ -105,13 +105,16 @@ public class IdeCommand {
 
     @Command(
             name = "restore",
-            description = "Restore original .classpath files backed up by 'ide sync'",
+            description = "Restore original .classpath/.project files backed up by 'ide sync' (or from Git with --git)",
             mixinStandardHelpOptions = true
     )
     public static class RestoreSubcommand implements Callable<Integer> {
 
         @Option(names = {"-c", "--config"}, description = "Path to idempiere.dev.yaml (default: auto-discover)")
         Path configPath;
+
+        @Option(names = {"--git"}, description = "Also reset tracked .classpath and .project files via 'git checkout --' across core and local plugins")
+        boolean useGit;
 
         @Inject
         DevConfigService devConfigService;
@@ -128,7 +131,7 @@ public class IdeCommand {
                     return ExitCodes.STATE_ERROR;
                 }
                 DevConfig config = devConfigService.load(found.get());
-                IdeSyncService.RestoreResult result = ideSyncService.restore(config);
+                IdeSyncService.RestoreResult result = ideSyncService.restore(config, useGit);
                 for (Path p : result.restoredFiles()) {
                     System.out.println("  Restored: " + p);
                 }

@@ -171,7 +171,8 @@ Synchronize IDE project metadata and generate editor debug/workspace configs (de
 idempiere-cli ide sync                           # Default: IntelliJ IDEA (.idea/, zero tracked-file changes)
 idempiere-cli ide sync --ide=eclipse             # Eclipse Remote Java Application .launch files (5005/5006)
 idempiere-cli ide sync --ide=vscode              # Opt-in: VS Code / Antigravity / Cursor JDT LS configs
-idempiere-cli ide restore                        # Restore backed-up PDE .classpath/.project files
+idempiere-cli ide restore                        # Restore backed-up PDE .classpath/.project files (and remove generated jdt.core.prefs)
+idempiere-cli ide restore --git                  # Also reset tracked .classpath/.project via 'git checkout --' across core and plugins
 idempiere-cli ide ai-init --global               # Install global skill (~/.agents/skills/) & Antigravity always_on rule (~/.gemini/config/rules/)
 idempiere-cli ide ai-init --dir=./my-plugin      # Scaffold AGENTS.md + .agents/skills/ in a plugin or workspace
 idempiere-cli ide ai-init --dir=./my-plugin --append  # Idempotently append/update a fenced section in existing AGENTS.md

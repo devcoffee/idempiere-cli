@@ -65,7 +65,7 @@ Start from the [Documentation Hub](docs/README.md).
 Practical guides:
 - [Onboarding in 15 Minutes](docs/jtbd/01-onboarding-15-min.md)
 - [Daily Plugin Development Loop](docs/jtbd/02-daily-plugin-loop.md)
-- [Eclipse-Free Development and Debugging Loop](docs/jtbd/07-eclipse-free-dev-loop.md)
+- [Development and Debugging Workflow](docs/jtbd/07-dev-workflow.md)
 - [IDE Workflows (IntelliJ IDEA, Eclipse, VS Code)](docs/jtbd/08-ide-workflows.md)
 - [Troubleshooting Guide](docs/jtbd/03-troubleshooting.md)
 - [Automation and Exit Codes](docs/jtbd/04-automation-exit-codes.md)

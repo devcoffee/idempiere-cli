@@ -1,6 +1,6 @@
-# Eclipse-Free Development and Debugging Loop
+# Development and Debugging Workflow
 
-Run, reload, test, and debug iDempiere core and multi-plugin stacks (for example core + `idempiere-rest` + `idempiere-mcp`) from the terminal using VS Code, Antigravity, IntelliJ IDEA, or AI coding agents without Eclipse PDE.
+Run, reload, test, and debug iDempiere core and multi-plugin stacks (for example core + `idempiere-rest` + `idempiere-mcp`) from the terminal alongside IntelliJ IDEA, Eclipse, VS Code, or AI coding agents without requiring Eclipse PDE.
 
 > For detailed per-IDE setup and debugging workflows (IntelliJ IDEA Community, Eclipse, and VS Code / Antigravity / Cursor), see [IDE Workflows](08-ide-workflows.md).
 
@@ -22,6 +22,7 @@ idp dev clone --all
 # Or pick individually: idp dev clone --with-rest --with-mcp [--branch=master] [--shallow]
 
 # 2. Initial full Maven/Tycho build (./mvnw verify for core, then idempiere-rest, then idempiere-mcp)
+#    Use --clean to force 'clean verify' (auto-enabled if stale >Java 17 bytecode is detected)
 idp dev build
 
 # 3. Connect to an existing DB (or add --import-seed for a fresh DB) + configure Jetty & Hazelcast
@@ -222,7 +223,8 @@ When `dev --watch` runs alongside an AI coding agent (Antigravity, Codex, Claude
 Generate a tailored `AGENTS.md`, `.agents/skills/idempiere-cli-dev-debug/SKILL.md`, and `CLAUDE.md` / `GEMINI.md` pointers for any plugin or workspace so AI agents check `reload --status` instead of launching competing `./mvnw` builds:
 
 ```bash
-# Recommended for all repos (including unmodified iDempiere core): install the skill globally once
+# Recommended for all repos (including unmodified iDempiere core): install the global skill
+# (~/.agents/skills/) and Antigravity always_on rule (~/.gemini/config/rules/) once
 idempiere-cli ide ai-init --global
 
 # Or scaffold AGENTS.md + .agents/skills/ in a plugin or parent workspace

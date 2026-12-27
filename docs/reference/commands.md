@@ -116,6 +116,7 @@ idempiere-cli dev clone --with-rest --with-mcp --build --init
 idempiere-cli dev build                                   # Run mvnw verify for core + official/configured plugins
 idempiere-cli dev build idempiere idempiere-rest idempiere-mcp
 idempiere-cli dev build --plugins-only                    # Rebuild only plugins against core p2 repo
+idempiere-cli dev build --clean                           # Force 'clean verify' (auto-enabled on stale >Java 17 bytecode)
 idempiere-cli dev setup --db-host localhost --db-name idempiere --db-user adempiere --db-pass adempiere --http-port 8080 --https-port 8443
 idempiere-cli dev setup -i                                # Interactive DB + Jetty setup (supports --migrate / --import-seed)
 idempiere-cli dev init                                    # Core only (no subfolder scan)
@@ -171,15 +172,8 @@ idempiere-cli ide sync                           # Default: IntelliJ IDEA (.idea
 idempiere-cli ide sync --ide=eclipse             # Eclipse Remote Java Application .launch files (5005/5006)
 idempiere-cli ide sync --ide=vscode              # Opt-in: VS Code / Antigravity / Cursor JDT LS configs
 idempiere-cli ide restore                        # Restore backed-up PDE .classpath/.project files
-idempiere-cli ide ai-init --global               # Install global skill for Codex / Antigravity / Claude Code
-```
-
-```bash
-idempiere-cli ide sync
-idempiere-cli ide sync --ide=vscode
-idempiere-cli ide restore
-idempiere-cli ide ai-init --global             # Install skill globally into ~/.agents/skills/ (works across all repos including core)
-idempiere-cli ide ai-init --dir=./my-plugin    # Scaffold AGENTS.md + .agents/skills/ in a plugin or workspace
+idempiere-cli ide ai-init --global               # Install global skill (~/.agents/skills/) & Antigravity always_on rule (~/.gemini/config/rules/)
+idempiere-cli ide ai-init --dir=./my-plugin      # Scaffold AGENTS.md + .agents/skills/ in a plugin or workspace
 idempiere-cli ide ai-init --dir=./my-plugin --append  # Idempotently append/update a fenced section in existing AGENTS.md
 ```
 

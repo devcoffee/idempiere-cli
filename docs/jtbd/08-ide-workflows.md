@@ -118,7 +118,7 @@ VS Code and VS Code-based AI editors (Antigravity, Cursor, Windsurf) use Eclipse
    This:
    - Backs up original `.classpath` and `.project` files once to `.idp/backups/`.
    - Resolves OSGi `Require-Bundle`, `Import-Package` (including split packages), `Fragment-Host`, attached fragments, and compile-only `org.osgi.service.component.annotations` into explicit `.classpath` entries across all core and plugin modules.
-   - Strips `m2e` / `pde` builders and natures from `.project` so JDT LS does not run broken Maven imports.
+   - Strips `m2e` / `pde` builders and natures from `.project` so JDT LS does not run broken Maven imports, and creates `.settings/org.eclipse.jdt.core.prefs` pinned to Java `17` if missing so VS Code's bundled JDK cannot emit incompatible bytecode.
    - Writes `.vscode/settings.json` (Java 17 runtime, `java.import.maven.enabled: false`, debug display settings), `.vscode/launch.json` (JDWP `5005` / `5006` with `stepFilters`), and `idempiere-dev.code-workspace`.
 2. Open `idempiere-dev.code-workspace` (or the workspace folder) in VS Code / Antigravity.
 3. If JDT LS had stale cached errors from before running `idp ide sync --ide=vscode`, run **`Java: Clean Java Language Server Workspace`** -> **Reload and delete** once from the Command Palette (`Ctrl+Shift+P`).
@@ -138,7 +138,7 @@ VS Code and VS Code-based AI editors (Antigravity, Cursor, Windsurf) use Eclipse
 
 ## 4. AI Coding Agents (Codex, Antigravity, Claude Code, OpenCode)
 
-Install the global agent skill once so every AI coding agent knows to coordinate with `idp dev --watch` instead of running conflicting `./mvnw` commands:
+Install the global agent skill (and Antigravity `always_on` global rule in `~/.gemini/config/rules/idempiere-cli-dev-debug.md` when `~/.gemini/config` is present) once so every AI coding agent coordinates with `idp dev --watch` instead of running conflicting `./mvnw` commands:
 
 ```bash
 idp ide ai-init --global

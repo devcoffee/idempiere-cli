@@ -9,7 +9,7 @@ Use this hub by scenario.
 ## Daily Flow
 
 - [Daily Plugin Development Loop](jtbd/02-daily-plugin-loop.md)
-- [Eclipse-Free Development and Debugging Loop](jtbd/07-eclipse-free-dev-loop.md)
+- [Development and Debugging Workflow](jtbd/07-dev-workflow.md)
 - [IDE Workflows (IntelliJ IDEA, Eclipse, VS Code)](jtbd/08-ide-workflows.md)
 
 ## If Something Breaks

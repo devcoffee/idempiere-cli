@@ -25,6 +25,7 @@ On a fresh workspace:
 idempiere-cli dev clone --all
 
 # Initial Maven/Tycho verify build (core, then idempiere-rest, then idempiere-mcp)
+# Use --clean to force 'clean verify' (auto-enabled if stale >Java 17 bytecode is detected)
 idempiere-cli dev build
 
 # Connect to an existing DB and configure Jetty + Hazelcast + keystore
@@ -67,6 +68,9 @@ env:
 ```bash
 # Default: IntelliJ IDEA (.idea/ with modules + Remote Debug 5005/5006; touches zero tracked files)
 idempiere-cli ide sync
+
+# Eclipse: generate .eclipse/Attach_iDempiere_Server_5005.launch & Tests_5006.launch (touches zero tracked files)
+idempiere-cli ide sync --ide=eclipse
 
 # Opt-in: VS Code / Antigravity / Cursor (also rewrites .classpath/.project with backups in .idp/backups/)
 idempiere-cli ide sync --ide=vscode
@@ -138,6 +142,9 @@ idempiere-cli pack normalize ./2Pack.zip -o ./2pack/feature
 idempiere-cli pack diff ./2Pack_v1.zip ./2Pack_v2.zip
 idempiere-cli pack apply ./2pack/feature
 
-# Scaffold AGENTS.md for a plugin or workspace
+# Install global skill (~/.agents/skills/) and Antigravity always_on rule (~/.gemini/config/rules/)
+idempiere-cli ide ai-init --global
+
+# Or scaffold AGENTS.md for a plugin or workspace
 idempiere-cli ide ai-init --dir=./my-plugin
 ```

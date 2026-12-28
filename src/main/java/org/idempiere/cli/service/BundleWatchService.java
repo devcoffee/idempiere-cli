@@ -246,8 +246,10 @@ public class BundleWatchService {
                     System.out.println("[idp watch] Bundle not found in Equinox: " + bundle.symbolicName());
                     continue;
                 }
-                int id = matches.get(0).id();
-                osgiConsoleClient.updateAndRefresh(consoleHost, consolePort, id, true);
+                OsgiConsoleClient.BundleStatus target = matches.get(0);
+                int id = target.id();
+                boolean wasActive = "ACTIVE".equalsIgnoreCase(target.state());
+                osgiConsoleClient.updateAndRefresh(consoleHost, consolePort, id, wasActive, true);
                 List<OsgiConsoleClient.BundleStatus> after = osgiConsoleClient
                         .listBundles(consoleHost, consolePort, bundle.symbolicName())
                         .stream()

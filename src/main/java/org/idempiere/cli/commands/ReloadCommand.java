@@ -112,8 +112,9 @@ public class ReloadCommand implements Callable<Integer> {
             }
 
             OsgiConsoleClient.BundleStatus target = matches.get(0);
+            boolean wasActive = "ACTIVE".equalsIgnoreCase(target.state());
             System.out.println("Reloading " + target.name() + " (id=" + target.id() + ")...");
-            String output = osgiConsoleClient.updateAndRefresh(effectiveHost, effectivePort, target.id(), true);
+            String output = osgiConsoleClient.updateAndRefresh(effectiveHost, effectivePort, target.id(), wasActive, true);
             if (!output.isBlank()) {
                 System.out.println(output);
             }

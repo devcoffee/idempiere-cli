@@ -139,18 +139,35 @@ public class OsgiConsoleClient {
     }
 
     /**
-     * Runs {@code update <id>}, {@code refresh <id>}, and optionally {@code start <id>}.
+     * Stops (when {@code start} is {@code true}), updates, refreshes, optionally restarts, and diagnoses a bundle.
      */
     public String updateAndRefresh(String host, int port, int bundleId, boolean start) throws IOException {
+        return updateAndRefresh(host, port, bundleId, start, start);
+    }
+
+    /**
+     * Runs {@code [stop <id>]}, {@code update <id>}, {@code refresh <id>}, {@code [start <id>]}, and {@code diag <id>}.
+     * Stopping an active bundle before {@code update} prevents Equinox's {@code ModuleContainer.update()} from
+     * prematurely re-resolving a singleton host bundle while its old revision is still wired to fragments.
+     */
+    public String updateAndRefresh(String host, int port, int bundleId, boolean stopFirst, boolean start) throws IOException {
+        List<String> cmds = buildUpdateAndRefreshCommands(bundleId, stopFirst, start);
+        List<String> outputs = executeBatch(host, port, cmds);
+        return String.join("\n", outputs).trim();
+    }
+
+    static List<String> buildUpdateAndRefreshCommands(int bundleId, boolean stopFirst, boolean start) {
         List<String> cmds = new ArrayList<>();
+        if (stopFirst) {
+            cmds.add("stop " + bundleId);
+        }
         cmds.add("update " + bundleId);
         cmds.add("refresh " + bundleId);
         if (start) {
             cmds.add("start " + bundleId);
         }
         cmds.add("diag " + bundleId);
-        List<String> outputs = executeBatch(host, port, cmds);
-        return String.join("\n", outputs).trim();
+        return cmds;
     }
 
     /**

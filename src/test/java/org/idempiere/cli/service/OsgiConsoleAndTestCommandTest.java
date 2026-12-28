@@ -48,4 +48,17 @@ class OsgiConsoleAndTestCommandTest {
         assertFalse(pluginCmd.contains("-pl"));
         assertFalse(pluginCmd.contains("-DdebugPort=5006"));
     }
+
+    @Test
+    void testBuildUpdateAndRefreshCommandsStopsBeforeUpdate() {
+        assertEquals(
+                List.of("stop 2849", "update 2849", "refresh 2849", "start 2849", "diag 2849"),
+                OsgiConsoleClient.buildUpdateAndRefreshCommands(2849, true, true));
+        assertEquals(
+                List.of("update 2849", "refresh 2849", "start 2849", "diag 2849"),
+                OsgiConsoleClient.buildUpdateAndRefreshCommands(2849, false, true));
+        assertEquals(
+                List.of("update 281", "refresh 281", "diag 281"),
+                OsgiConsoleClient.buildUpdateAndRefreshCommands(281, false, false));
+    }
 }

@@ -290,7 +290,7 @@ public class IdeCommand {
                     4. **If no Equinox server is running:**
                        - Run unit/OSGi tests with `idp test [TestClass#method] [--debug]`.
                        - Run full core/plugin builds with `idp dev build` (`--core-only`, `--plugins-only`, `--clean`, `--offline`).
-                       - Boot the server with `idp dev --build` (or `idp dev --debug --watch`).
+                       - Boot the server with `idp dev --build` (or `idp dev --debug --watch --daemon`; manage with `idp dev status`, `idp dev restart`, `idp dev stop`).
                     5. Fall back to raw `./mvnw` only when `idp` is not installed, no `idempiere.dev.yaml` exists for the workspace, or a specialized Maven goal not covered by `idp` is explicitly requested.
                     """;
         }
@@ -347,7 +347,8 @@ public class IdeCommand {
                     ## Quick Reference (`idempiere-cli`)
 
                     - **Validate & check OSGi deps:** `idempiere-cli validate --strict` and `idempiere-cli deps`
-                    - **Boot Equinox with live reload & JDWP (port 5005):** `idempiere-cli dev --debug --watch`
+                    - **Boot Equinox with live reload & JDWP (port 5005):** `idempiere-cli dev --debug --watch [--daemon]`
+                    - **Check status / restart / stop dev server:** `idempiere-cli dev status`, `idempiere-cli dev restart [--build]`, `idempiere-cli dev stop`
                     - **Compile & reload this bundle in running Equinox:** `idempiere-cli reload %s --build`
                     - **Inspect OSGi state or diagnose unresolved bundles:** `idempiere-cli reload --status` or `idempiere-cli osgi ss %s`
                     - **Run headless tests (optional JDWP 5006):** `idempiere-cli test [TestClass#method] [--debug]`
@@ -382,7 +383,8 @@ public class IdeCommand {
 
                     ## Common Commands
 
-                    - `idempiere-cli dev --debug --watch` — boot Equinox with JDWP (:5005) and live auto-compile/reload
+                    - `idempiere-cli dev --debug --watch [--daemon]` — boot Equinox with JDWP (:5005) and live auto-compile/reload (add `--daemon` for background mode)
+                    - `idempiere-cli dev status` / `idempiere-cli dev restart [--build]` / `idempiere-cli dev stop` — inspect, restart (inheriting previous flags), or stop the tracked dev server
                     - `idempiere-cli reload --status` — check watcher build result + OSGi bundle health (`diag`)
                     - `idempiere-cli osgi ss <filter>` / `idempiere-cli osgi diag <id>` — query Equinox Gogo console
                     - `idempiere-cli ide sync` / `idempiere-cli ide restore` — sync/restore JDT LS `.classpath`

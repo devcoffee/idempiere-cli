@@ -126,6 +126,10 @@ idempiere-cli dev init --scan --exclude=old-plugin        # Opt-in full scan wit
 idempiere-cli dev init --plugin=../other-repo/org.example.plugin --sync
 idempiere-cli dev --debug
 idempiere-cli dev --debug --watch
+idempiere-cli dev --debug --watch --daemon                # Run in background (logs to .idp/runtime/<profile>/server.log)
+idempiere-cli dev status                                  # Check running PID, uptime, watcher, and OSGi bundle health
+idempiere-cli dev stop                                    # Gracefully stop the tracked Equinox dev server (--force / --timeout)
+idempiere-cli dev restart [--build] [--daemon|--foreground] # Stop and restart, inheriting previous flags
 idempiere-cli dev --config ./idempiere.dev.yaml --debug --dry-run
 idempiere-cli dev --build --debug --suspend --clean
 ```

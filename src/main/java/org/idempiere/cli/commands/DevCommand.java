@@ -7,11 +7,13 @@ import org.idempiere.cli.service.BundleBuildService;
 import org.idempiere.cli.service.BundleWatchService;
 import org.idempiere.cli.service.DatabaseManager;
 import org.idempiere.cli.service.DevConfigService;
+import org.idempiere.cli.service.DevRuntimeStateService;
 import org.idempiere.cli.service.EquinoxOverlayService;
 import org.idempiere.cli.service.IdeSyncService;
 import org.idempiere.cli.service.OsgiConsoleClient;
 import org.idempiere.cli.service.OsgiManifestReader;
 import org.idempiere.cli.service.SourceManager;
+import org.idempiere.cli.service.WatchStateService;
 import org.idempiere.cli.util.CliDefaults;
 import org.idempiere.cli.util.ExitCodes;
 import picocli.CommandLine.Command;
@@ -23,6 +25,8 @@ import java.io.Console;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -41,6 +45,9 @@ import java.util.concurrent.Callable;
         description = "Launch iDempiere Equinox from an ephemeral multi-plugin overlay (no Eclipse PDE required)",
         mixinStandardHelpOptions = true,
         subcommands = {
+                DevCommand.StatusSubcommand.class,
+                DevCommand.StopSubcommand.class,
+                DevCommand.RestartSubcommand.class,
                 DevCommand.CloneSubcommand.class,
                 DevCommand.BuildSubcommand.class,
                 DevCommand.SetupSubcommand.class,
@@ -76,6 +83,12 @@ public class DevCommand implements Callable<Integer> {
     @Option(names = {"--watch"}, description = "Watch local core modules and source plugins, auto-compiling and reloading on edits")
     boolean watch;
 
+    @Option(names = {"-d", "--daemon"}, description = "Run the dev server in the background (logs to .idp/runtime/<profile>/server.log)")
+    boolean daemon;
+
+    @Option(names = {"--log-file"}, description = "Custom log file path when running with --daemon")
+    Path logFile;
+
     @Inject
     DevConfigService devConfigService;
 
@@ -94,21 +107,67 @@ public class DevCommand implements Callable<Integer> {
     @Inject
     BundleWatchService bundleWatchService;
 
+    @Inject
+    DevRuntimeStateService runtimeStateService;
+
+    @Inject
+    WatchStateService watchStateService;
+
+    public record LaunchOptions(
+            boolean debug,
+            boolean suspend,
+            Integer debugPort,
+            boolean build,
+            boolean clean,
+            boolean dryRun,
+            boolean noDiag,
+            boolean watch,
+            boolean daemon,
+            Path logFile
+    ) {
+    }
+
     @Override
     public Integer call() {
+        LaunchOptions opts = new LaunchOptions(
+                debug, suspend, debugPort, build, clean, dryRun, noDiag, watch, daemon, logFile);
+        return executeLaunch(configPath, opts);
+    }
+
+    Integer executeLaunch(Path explicitConfigPath, LaunchOptions opts) {
         try {
-            Optional<Path> found = devConfigService.findConfigFile(configPath, Path.of("."));
+            Optional<Path> found = devConfigService.findConfigFile(explicitConfigPath, Path.of("."));
             if (found.isEmpty()) {
                 System.err.println("Error: Could not find idempiere.dev.yaml"
-                        + (configPath != null ? " at " + configPath : " in current or parent directories."));
+                        + (explicitConfigPath != null ? " at " + explicitConfigPath : " in current or parent directories."));
                 return ExitCodes.STATE_ERROR;
             }
 
             DevConfig config = devConfigService.load(found.get());
             DevConfigService.ResolvedRuntime runtime = devConfigService.resolveRuntime(config);
 
+            if (!opts.dryRun()) {
+                Optional<DevRuntimeStateService.ServerState> existing = runtimeStateService.readActive(config);
+                if (existing.isPresent()) {
+                    DevRuntimeStateService.ServerState s = existing.get();
+                    System.err.println("Error: iDempiere dev server is already running (pid=" + s.pid()
+                            + ", console=" + s.consoleHost() + ":" + s.consolePort() + ").");
+                    System.err.println("  Use 'idp dev status', 'idp dev stop', or 'idp dev restart'.");
+                    return ExitCodes.STATE_ERROR;
+                }
+            }
+
+            boolean effectiveDebug = opts.debug() || opts.suspend();
+            boolean effectiveSuspend = opts.suspend() || (effectiveDebug && config.getRuntime().getJdwp().isSuspend());
+            int effectivePort = opts.debugPort() != null ? opts.debugPort() : config.getRuntime().getJdwp().getPort();
+
+            // Background (--daemon) mode spawns a detached supervisor process so --watch and post-boot diag continue working
+            if (opts.daemon() && !opts.dryRun()) {
+                return launchDaemonSupervisor(config, found.get(), opts, effectiveDebug, effectiveSuspend, effectivePort);
+            }
+
             // Optional pre-boot compilation (dirty/stale core modules + local path: plugins)
-            if (build) {
+            if (opts.build()) {
                 List<Path> coreToBuild = devConfigService.detectCoreModulesNeedingBuild(runtime);
                 if (!coreToBuild.isEmpty()) {
                     if (!bundleBuildService.buildCoreModules(runtime.idempiereRoot(), coreToBuild)) {
@@ -130,17 +189,18 @@ public class DevCommand implements Callable<Integer> {
             }
 
             EquinoxOverlayService.OverlayResult overlay = overlayService.buildOverlay(config, runtime);
-
-            boolean effectiveDebug = debug || suspend;
-            boolean effectiveSuspend = suspend || (effectiveDebug && config.getRuntime().getJdwp().isSuspend());
-            int effectivePort = debugPort != null ? debugPort : config.getRuntime().getJdwp().getPort();
-
             List<String> command = overlayService.buildLaunchCommand(
-                    config, runtime, overlay, effectiveDebug, effectiveSuspend, effectivePort, clean);
+                    config, runtime, overlay, effectiveDebug, effectiveSuspend, effectivePort, opts.clean());
 
             printBanner(config, runtime, overlay, effectiveDebug, effectiveSuspend, effectivePort);
 
-            if (dryRun) {
+            if (opts.dryRun()) {
+                if (opts.daemon()) {
+                    Path effectiveLog = opts.logFile() != null
+                            ? opts.logFile().toAbsolutePath().normalize()
+                            : runtimeStateService.defaultLogFilePath(config);
+                    System.out.println("Dry-run daemon log file: " + effectiveLog);
+                }
                 System.out.println("Dry-run launch command:");
                 System.out.println("  " + String.join(" ", command));
                 return ExitCodes.SUCCESS;
@@ -154,17 +214,40 @@ public class DevCommand implements Callable<Integer> {
             }
 
             Process process = pb.start();
+            long equinoxPid = process.pid();
+            int consolePort = config.getRuntime().getOsgiConsolePort();
+            String consoleHost = config.getRuntime().getOsgiConsoleHost();
+            String activeLogFile = opts.logFile() != null ? opts.logFile().toAbsolutePath().normalize().toString() : "";
+            boolean runningAsDaemonChild = !activeLogFile.isBlank();
+
+            runtimeStateService.writeActive(config, new DevRuntimeStateService.ServerState(
+                    equinoxPid,
+                    ProcessHandle.current().pid(),
+                    config.getRuntime().getProfile(),
+                    Instant.now().toString(),
+                    consoleHost,
+                    consolePort,
+                    effectiveDebug,
+                    effectiveSuspend,
+                    effectivePort,
+                    opts.watch(),
+                    opts.clean(),
+                    opts.noDiag(),
+                    runningAsDaemonChild,
+                    activeLogFile
+            ));
+
             Thread shutdownHook = new Thread(() -> {
                 if (process.isAlive()) {
                     process.destroy();
                 }
+                runtimeStateService.clearIfMatches(config, equinoxPid);
+                watchStateService.clear(config);
             }, "idempiere-dev-shutdown");
             Runtime.getRuntime().addShutdownHook(shutdownHook);
 
             // Automated post-boot OSGi diag check
-            int consolePort = config.getRuntime().getOsgiConsolePort();
-            String consoleHost = config.getRuntime().getOsgiConsoleHost();
-            if (!noDiag && consolePort > 0) {
+            if (!opts.noDiag() && consolePort > 0) {
                 Set<String> expectedBsns = collectExpectedBsns(config, runtime);
                 Thread diagThread = new Thread(
                         () -> runPostBootDiag(consoleHost, consolePort, expectedBsns, process),
@@ -174,18 +257,23 @@ public class DevCommand implements Callable<Integer> {
             }
 
             Closeable watcher = null;
-            if (watch) {
+            if (opts.watch()) {
                 watcher = bundleWatchService.startWatching(config, runtime, consoleHost, consolePort, process);
             }
 
-            int exitCode = process.waitFor();
-            if (watcher != null) {
-                watcher.close();
-            }
+            int exitCode;
             try {
-                Runtime.getRuntime().removeShutdownHook(shutdownHook);
-            } catch (IllegalStateException ignored) {
-                // JVM already shutting down
+                exitCode = process.waitFor();
+            } finally {
+                if (watcher != null) {
+                    watcher.close();
+                }
+                runtimeStateService.clearIfMatches(config, equinoxPid);
+                try {
+                    Runtime.getRuntime().removeShutdownHook(shutdownHook);
+                } catch (IllegalStateException ignored) {
+                    // JVM already shutting down
+                }
             }
             return exitCode == 0 ? ExitCodes.SUCCESS : ExitCodes.IO_ERROR;
         } catch (IllegalArgumentException e) {
@@ -194,6 +282,183 @@ public class DevCommand implements Callable<Integer> {
         } catch (Exception e) {
             System.err.println("Error launching iDempiere dev runtime: " + e.getMessage());
             return ExitCodes.IO_ERROR;
+        }
+    }
+
+    private int launchDaemonSupervisor(
+            DevConfig config,
+            Path configFile,
+            LaunchOptions opts,
+            boolean effectiveDebug,
+            boolean effectiveSuspend,
+            int effectivePort
+    ) throws Exception {
+        Path effectiveLog = opts.logFile() != null
+                ? opts.logFile().toAbsolutePath().normalize()
+                : runtimeStateService.defaultLogFilePath(config);
+        Files.createDirectories(effectiveLog.getParent());
+
+        List<String> daemonCmd = buildDaemonSelfCommand(configFile, opts, effectiveLog);
+        if (daemonCmd.isEmpty()) {
+            System.err.println("Error: Could not determine current idempiere-cli executable to spawn --daemon.");
+            return ExitCodes.IO_ERROR;
+        }
+
+        Files.writeString(
+                effectiveLog,
+                "\n=== idempiere-cli dev started at " + Instant.now() + " ===\n",
+                StandardCharsets.UTF_8,
+                StandardOpenOption.CREATE,
+                StandardOpenOption.APPEND);
+
+        ProcessBuilder pb = new ProcessBuilder(daemonCmd);
+        pb.directory(config.getConfigDir().toFile());
+        pb.redirectErrorStream(true);
+        pb.redirectOutput(ProcessBuilder.Redirect.appendTo(effectiveLog.toFile()));
+        Path devNull = Path.of("/dev/null");
+        if (Files.exists(devNull)) {
+            pb.redirectInput(ProcessBuilder.Redirect.from(devNull.toFile()));
+        }
+        if (!config.getEnv().isEmpty()) {
+            pb.environment().putAll(config.getEnv());
+        }
+
+        Process supervisor = pb.start();
+
+        // Wait briefly for the detached supervisor to write server.json with the Equinox PID
+        // (allow extra time if --build is compiling before booting Equinox)
+        long timeoutMs = opts.build() ? 180_000L : 20_000L;
+        long deadline = System.currentTimeMillis() + timeoutMs;
+        Optional<DevRuntimeStateService.ServerState> started = Optional.empty();
+        while (System.currentTimeMillis() < deadline) {
+            started = runtimeStateService.readActive(config);
+            if (started.isPresent() && started.get().cliPid() == supervisor.pid()) {
+                break;
+            }
+            if (!supervisor.isAlive()) {
+                break;
+            }
+            Thread.sleep(250);
+        }
+
+        if (started.isPresent() && started.get().cliPid() == supervisor.pid()) {
+            DevRuntimeStateService.ServerState s = started.get();
+            System.out.println("Started iDempiere dev server in background.");
+            System.out.println("  PID:          " + s.pid() + " (cli=" + s.cliPid() + ")");
+            System.out.println("  Profile:      " + s.profile());
+            System.out.println("  OSGi Console: " + s.consoleHost() + ":" + s.consolePort());
+            if (effectiveDebug) {
+                System.out.println("  JDWP:         localhost:" + effectivePort
+                        + (effectiveSuspend ? " (suspend=y)" : " (suspend=n)"));
+            }
+            if (opts.watch()) {
+                System.out.println("  Dev Watcher:  enabled");
+            }
+            System.out.println("  Log File:     " + effectiveLog);
+            System.out.println("\n  Check status: idp dev status");
+            System.out.println("  Stop server:  idp dev stop");
+            System.out.println("  Restart:      idp dev restart");
+            return ExitCodes.SUCCESS;
+        }
+
+        if (!supervisor.isAlive()) {
+            System.err.println("Error: Background dev server exited early (exit=" + supervisor.exitValue()
+                    + "). Check log: " + effectiveLog);
+            printTail(effectiveLog, 20);
+            return ExitCodes.IO_ERROR;
+        }
+
+        System.out.println("Background dev server launched (cli pid=" + supervisor.pid()
+                + "), still initializing.");
+        System.out.println("  Log File: " + effectiveLog);
+        System.out.println("  Check status: idp dev status");
+        return ExitCodes.SUCCESS;
+    }
+
+    static List<String> buildDaemonSelfCommand(Path configFile, LaunchOptions opts, Path logFile) {
+        List<String> cmd = new ArrayList<>();
+        Optional<String> currentCmd = ProcessHandle.current().info().command();
+        if (currentCmd.isEmpty() || currentCmd.get().isBlank()) {
+            return List.of();
+        }
+        String exe = currentCmd.get();
+        String lower = Path.of(exe).getFileName().toString().toLowerCase(Locale.ROOT);
+        if ("java".equals(lower) || "java.exe".equals(lower)) {
+            String jarPath = resolveCurrentQuarkusJar();
+            if (jarPath == null || jarPath.isBlank()) {
+                return List.of();
+            }
+            cmd.add(exe);
+            cmd.add("-jar");
+            cmd.add(jarPath);
+        } else {
+            cmd.add(exe);
+        }
+
+        cmd.add("dev");
+        cmd.add("-c");
+        cmd.add(configFile.toAbsolutePath().normalize().toString());
+        if (opts.debug()) {
+            cmd.add("--debug");
+        }
+        if (opts.suspend()) {
+            cmd.add("--suspend");
+        }
+        if (opts.debugPort() != null) {
+            cmd.add("--debug-port");
+            cmd.add(String.valueOf(opts.debugPort()));
+        }
+        if (opts.build()) {
+            cmd.add("--build");
+        }
+        if (opts.clean()) {
+            cmd.add("--clean");
+        }
+        if (opts.noDiag()) {
+            cmd.add("--no-diag");
+        }
+        if (opts.watch()) {
+            cmd.add("--watch");
+        }
+        // Passing --log-file without --daemon signals the child supervisor to record daemon=true + logFile
+        cmd.add("--log-file");
+        cmd.add(logFile.toAbsolutePath().normalize().toString());
+        return cmd;
+    }
+
+    private static String resolveCurrentQuarkusJar() {
+        Optional<String[]> argsOpt = ProcessHandle.current().info().arguments();
+        if (argsOpt.isPresent()) {
+            String[] args = argsOpt.get();
+            for (int i = 0; i < args.length - 1; i++) {
+                if ("-jar".equals(args[i]) && !args[i + 1].isBlank()) {
+                    return Path.of(args[i + 1]).toAbsolutePath().normalize().toString();
+                }
+            }
+        }
+        String cp = System.getProperty("java.class.path");
+        if (cp != null && !cp.isBlank()) {
+            for (String entry : cp.split(java.io.File.pathSeparator)) {
+                if (entry.endsWith("quarkus-run.jar") && Files.isRegularFile(Path.of(entry))) {
+                    return Path.of(entry).toAbsolutePath().normalize().toString();
+                }
+            }
+        }
+        return null;
+    }
+
+    private static void printTail(Path file, int maxLines) {
+        try {
+            if (!Files.isRegularFile(file)) {
+                return;
+            }
+            List<String> lines = Files.readAllLines(file, StandardCharsets.UTF_8);
+            int start = Math.max(0, lines.size() - maxLines);
+            for (int i = start; i < lines.size(); i++) {
+                System.err.println("  " + lines.get(i));
+            }
+        } catch (Exception ignored) {
+            // best effort
         }
     }
 
@@ -305,6 +570,330 @@ public class DevCommand implements Callable<Integer> {
             }
         }
         System.out.println();
+    }
+
+    @Command(
+            name = "status",
+            description = "Check status of the running iDempiere dev server, watcher, and OSGi bundles",
+            mixinStandardHelpOptions = true
+    )
+    public static class StatusSubcommand implements Callable<Integer> {
+
+        @Option(names = {"-c", "--config"}, description = "Path to idempiere.dev.yaml (default: auto-discover)")
+        Path configPath;
+
+        @Option(names = {"--host"}, description = "Override OSGi console host")
+        String host;
+
+        @Option(names = {"--port"}, description = "Override OSGi console port")
+        Integer port;
+
+        @Inject
+        DevConfigService devConfigService;
+
+        @Inject
+        DevRuntimeStateService runtimeStateService;
+
+        @Inject
+        WatchStateService watchStateService;
+
+        @Inject
+        OsgiConsoleClient osgiConsoleClient;
+
+        @Override
+        public Integer call() {
+            try {
+                Optional<Path> found = devConfigService.findConfigFile(configPath, Path.of("."));
+                DevConfig config = found.isPresent() ? devConfigService.load(found.get()) : null;
+                Optional<DevRuntimeStateService.ServerState> stateOpt =
+                        config != null ? runtimeStateService.readActive(config) : Optional.empty();
+                Optional<WatchStateService.WatchStatus> watchOpt =
+                        config != null ? watchStateService.readActiveStatus(config) : Optional.empty();
+
+                String effectiveHost = host != null
+                        ? host
+                        : stateOpt.map(DevRuntimeStateService.ServerState::consoleHost)
+                                .orElse(config != null ? config.getRuntime().getOsgiConsoleHost() : "localhost");
+                int effectivePort = port != null
+                        ? port
+                        : stateOpt.map(DevRuntimeStateService.ServerState::consolePort)
+                                .orElse(config != null ? config.getRuntime().getOsgiConsolePort() : 12612);
+
+                boolean consoleReachable = osgiConsoleClient.isReachable(effectiveHost, effectivePort);
+
+                if (stateOpt.isPresent()) {
+                    DevRuntimeStateService.ServerState s = stateOpt.get();
+                    System.out.println("iDempiere Dev Server: RUNNING");
+                    System.out.println("  PID:          " + s.pid()
+                            + (s.cliPid() > 0 && s.cliPid() != s.pid() ? " (cli=" + s.cliPid() + ")" : ""));
+                    System.out.println("  Profile:      " + s.profile());
+                    System.out.println("  Uptime:       " + DevRuntimeStateService.formatUptime(s.startedAt())
+                            + (s.startedAt() != null && !s.startedAt().isBlank() ? " (started " + s.startedAt() + ")" : ""));
+                    System.out.println("  Mode:         " + (s.daemon() ? "background (--daemon)" : "foreground"));
+                    System.out.println("  OSGi Console: " + effectiveHost + ":" + effectivePort
+                            + (consoleReachable ? " (reachable)" : " (starting / unreachable)"));
+                    if (s.debug()) {
+                        System.out.println("  JDWP:         localhost:" + s.debugPort()
+                                + (s.suspend() ? " (suspend=y)" : " (suspend=n)"));
+                    }
+                    if (s.logFile() != null && !s.logFile().isBlank()) {
+                        System.out.println("  Log File:     " + s.logFile());
+                    }
+                } else if (consoleReachable) {
+                    System.out.println("iDempiere Dev Server: RUNNING (untracked — no active server.json PID found)");
+                    System.out.println("  OSGi Console: " + effectiveHost + ":" + effectivePort + " (reachable)");
+                } else {
+                    System.out.println("iDempiere Dev Server: STOPPED");
+                    if (config != null) {
+                        System.out.println("  Profile:      " + config.getRuntime().getProfile());
+                    }
+                    System.out.println("  OSGi Console: " + effectiveHost + ":" + effectivePort + " (not reachable)");
+                    if (watchOpt.isPresent()) {
+                        System.out.println("  Dev Watcher:  ACTIVE (pid=" + watchOpt.get().pid() + ")");
+                    }
+                    return ExitCodes.STATE_ERROR;
+                }
+
+                if (watchOpt.isPresent()) {
+                    WatchStateService.WatchStatus ws = watchOpt.get();
+                    long failed = ws.bundles().values().stream()
+                            .filter(b -> "FAILED".equalsIgnoreCase(b.status())).count();
+                    long building = ws.bundles().values().stream()
+                            .filter(b -> "BUILDING".equalsIgnoreCase(b.status())).count();
+                    System.out.println("  Dev Watcher:  ACTIVE (pid=" + ws.pid() + ", "
+                            + ws.bundles().size() + " bundle(s)"
+                            + (building > 0 ? ", " + building + " building" : "")
+                            + (failed > 0 ? ", " + failed + " failed" : "")
+                            + ")");
+                    for (var entry : ws.bundles().entrySet()) {
+                        String st = entry.getValue().status();
+                        if ("FAILED".equalsIgnoreCase(st) || "BUILDING".equalsIgnoreCase(st)) {
+                            System.out.println("    [" + st + "] " + entry.getKey()
+                                    + (entry.getValue().message().isBlank() ? "" : " — " + entry.getValue().message()));
+                        }
+                    }
+                } else {
+                    System.out.println("  Dev Watcher:  inactive");
+                }
+
+                if (consoleReachable) {
+                    List<OsgiConsoleClient.BundleStatus> all = osgiConsoleClient.listBundles(effectiveHost, effectivePort, null);
+                    long active = all.stream().filter(b -> "ACTIVE".equalsIgnoreCase(b.state())).count();
+                    long resolved = all.stream().filter(b -> "RESOLVED".equalsIgnoreCase(b.state())).count();
+                    List<OsgiConsoleClient.BundleStatus> installed = all.stream()
+                            .filter(OsgiConsoleClient.BundleStatus::isInstalledOnly)
+                            .toList();
+                    System.out.println("  Bundles:      " + all.size() + " total | " + active
+                            + " ACTIVE | " + resolved + " RESOLVED | " + installed.size() + " INSTALLED");
+                    if (!installed.isEmpty()) {
+                        System.out.println("\n  Unresolved (INSTALLED) bundles:");
+                        for (OsgiConsoleClient.BundleStatus bad : installed) {
+                            System.out.println("    - [" + bad.id() + "] " + bad.name());
+                            String diag = osgiConsoleClient.diagnose(effectiveHost, effectivePort, bad.id());
+                            if (!diag.isBlank()) {
+                                System.out.println("      " + diag.replace("\n", "\n      "));
+                            }
+                        }
+                        return ExitCodes.VALIDATION_ERROR;
+                    }
+                }
+
+                return (watchOpt.isPresent() && watchOpt.get().hasFailedBuild())
+                        ? ExitCodes.VALIDATION_ERROR
+                        : ExitCodes.SUCCESS;
+            } catch (Exception e) {
+                System.err.println("Error checking dev server status: " + e.getMessage());
+                return ExitCodes.IO_ERROR;
+            }
+        }
+    }
+
+    @Command(
+            name = "stop",
+            description = "Stop the running iDempiere dev server tracked in .idp/runtime/<profile>/server.json",
+            mixinStandardHelpOptions = true
+    )
+    public static class StopSubcommand implements Callable<Integer> {
+
+        @Option(names = {"-c", "--config"}, description = "Path to idempiere.dev.yaml (default: auto-discover)")
+        Path configPath;
+
+        @Option(names = {"--force"}, description = "Force-kill the Equinox JVM immediately (SIGKILL)")
+        boolean force;
+
+        @Option(names = {"--timeout"}, description = "Seconds to wait for graceful shutdown before force-killing (default: 15)",
+                defaultValue = "15")
+        int timeoutSeconds;
+
+        @Inject
+        DevConfigService devConfigService;
+
+        @Inject
+        DevRuntimeStateService runtimeStateService;
+
+        @Inject
+        OsgiConsoleClient osgiConsoleClient;
+
+        @Override
+        public Integer call() {
+            try {
+                Optional<Path> found = devConfigService.findConfigFile(configPath, Path.of("."));
+                if (found.isEmpty()) {
+                    System.err.println("Error: Could not find idempiere.dev.yaml"
+                            + (configPath != null ? " at " + configPath : " in current or parent directories."));
+                    return ExitCodes.STATE_ERROR;
+                }
+                DevConfig config = devConfigService.load(found.get());
+                Optional<DevRuntimeStateService.ServerState> stateOpt = runtimeStateService.readActive(config);
+                if (stateOpt.isEmpty()) {
+                    String host = config.getRuntime().getOsgiConsoleHost();
+                    int port = config.getRuntime().getOsgiConsolePort();
+                    if (osgiConsoleClient.isReachable(host, port)) {
+                        System.err.println("Warning: No tracked server.json found, but OSGi console is reachable at "
+                                + host + ":" + port + ".");
+                        System.err.println("  Stop that instance with Ctrl+C in its terminal or run 'idp osgi close'.");
+                        return ExitCodes.STATE_ERROR;
+                    }
+                    System.out.println("No running iDempiere dev server found.");
+                    return ExitCodes.SUCCESS;
+                }
+
+                DevRuntimeStateService.ServerState state = stateOpt.get();
+                System.out.println((force ? "Force-stopping" : "Stopping")
+                        + " iDempiere dev server (pid=" + state.pid() + ")...");
+                DevRuntimeStateService.StopResult result =
+                        runtimeStateService.stopServer(config, state, timeoutSeconds, force);
+                if (result.stopped()) {
+                    System.out.println(result.message());
+                    return ExitCodes.SUCCESS;
+                }
+                System.err.println("Error: " + result.message());
+                return ExitCodes.IO_ERROR;
+            } catch (Exception e) {
+                System.err.println("Error stopping dev server: " + e.getMessage());
+                return ExitCodes.IO_ERROR;
+            }
+        }
+    }
+
+    @Command(
+            name = "restart",
+            description = "Stop the running iDempiere dev server (if any) and restart it with previous or overridden flags",
+            mixinStandardHelpOptions = true
+    )
+    public static class RestartSubcommand implements Callable<Integer> {
+
+        @Option(names = {"-c", "--config"}, description = "Path to idempiere.dev.yaml (default: auto-discover)")
+        Path configPath;
+
+        @Option(names = {"--debug"}, arity = "0..1", fallbackValue = "true",
+                description = "Enable/disable JDWP remote debugging (inherits previous setting if omitted)")
+        Boolean debug;
+
+        @Option(names = {"--suspend"}, arity = "0..1", fallbackValue = "true",
+                description = "Suspend JVM until debugger attaches (implies --debug)")
+        Boolean suspend;
+
+        @Option(names = {"--debug-port"}, description = "Override JDWP debug port")
+        Integer debugPort;
+
+        @Option(names = {"--build"}, description = "Compile modified core modules and local path: plugins before booting")
+        boolean build;
+
+        @Option(names = {"--clean"}, arity = "0..1", fallbackValue = "true",
+                description = "Pass -clean to Equinox (inherits previous setting if omitted)")
+        Boolean clean;
+
+        @Option(names = {"--no-diag"}, arity = "0..1", fallbackValue = "true",
+                description = "Skip post-boot OSGi diag check (inherits previous setting if omitted)")
+        Boolean noDiag;
+
+        @Option(names = {"--watch"}, arity = "0..1", fallbackValue = "true",
+                description = "Watch local source bundles for live reload (inherits previous setting if omitted)")
+        Boolean watch;
+
+        @Option(names = {"-d", "--daemon"}, description = "Run restarted server in background")
+        boolean daemon;
+
+        @Option(names = {"--foreground"}, description = "Run restarted server in foreground (overrides previous --daemon)")
+        boolean foreground;
+
+        @Option(names = {"--log-file"}, description = "Custom log file path when running in --daemon mode")
+        Path logFile;
+
+        @Option(names = {"--force"}, description = "Force-kill the previous Equinox JVM immediately")
+        boolean force;
+
+        @Option(names = {"--timeout"}, description = "Seconds to wait for graceful stop before force-killing (default: 15)",
+                defaultValue = "15")
+        int timeoutSeconds;
+
+        @Option(names = {"--dry-run"}, description = "Print restart launch command without stopping or starting Equinox")
+        boolean dryRun;
+
+        @Inject
+        DevConfigService devConfigService;
+
+        @Inject
+        DevRuntimeStateService runtimeStateService;
+
+        @Inject
+        DevCommand devCommand;
+
+        @Override
+        public Integer call() {
+            try {
+                Optional<Path> found = devConfigService.findConfigFile(configPath, Path.of("."));
+                if (found.isEmpty()) {
+                    System.err.println("Error: Could not find idempiere.dev.yaml"
+                            + (configPath != null ? " at " + configPath : " in current or parent directories."));
+                    return ExitCodes.STATE_ERROR;
+                }
+
+                DevConfig config = devConfigService.load(found.get());
+                Optional<DevRuntimeStateService.ServerState> prevOpt = runtimeStateService.readActive(config);
+
+                boolean effectiveDaemon = !foreground && (daemon || prevOpt.map(DevRuntimeStateService.ServerState::daemon).orElse(false));
+                Path effectiveLogFile = logFile != null
+                        ? logFile
+                        : prevOpt.map(DevRuntimeStateService.ServerState::logFile)
+                                .filter(s -> s != null && !s.isBlank())
+                                .map(Path::of)
+                                .orElse(null);
+
+                LaunchOptions merged = new LaunchOptions(
+                        debug != null ? debug : prevOpt.map(DevRuntimeStateService.ServerState::debug).orElse(false),
+                        suspend != null ? suspend : prevOpt.map(DevRuntimeStateService.ServerState::suspend).orElse(false),
+                        debugPort != null ? debugPort : prevOpt.map(DevRuntimeStateService.ServerState::debugPort).orElse(null),
+                        build,
+                        clean != null ? clean : prevOpt.map(DevRuntimeStateService.ServerState::clean).orElse(false),
+                        dryRun,
+                        noDiag != null ? noDiag : prevOpt.map(DevRuntimeStateService.ServerState::noDiag).orElse(false),
+                        watch != null ? watch : prevOpt.map(DevRuntimeStateService.ServerState::watch).orElse(false),
+                        effectiveDaemon,
+                        effectiveDaemon ? effectiveLogFile : null
+                );
+
+                if (prevOpt.isPresent() && !dryRun) {
+                    DevRuntimeStateService.ServerState prev = prevOpt.get();
+                    System.out.println("Restarting iDempiere dev server (stopping pid=" + prev.pid() + ")...");
+                    DevRuntimeStateService.StopResult stopResult =
+                            runtimeStateService.stopServer(config, prev, timeoutSeconds, force);
+                    if (!stopResult.stopped()) {
+                        System.err.println("Error: " + stopResult.message());
+                        return ExitCodes.IO_ERROR;
+                    }
+                    System.out.println(stopResult.message());
+                } else if (prevOpt.isEmpty() && !dryRun) {
+                    System.out.println("No running iDempiere dev server found; starting fresh...");
+                }
+
+                return devCommand.executeLaunch(found.get(), merged);
+            } catch (Exception e) {
+                System.err.println("Error restarting dev server: " + e.getMessage());
+                return ExitCodes.IO_ERROR;
+            }
+        }
     }
 
     @Command(

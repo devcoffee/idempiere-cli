@@ -77,6 +77,8 @@ idempiere-cli ide sync --ide=vscode
 
 # Restore pristine PDE .classpath/.project files before committing (only needed if --ide=vscode or --ide=all was used)
 idempiere-cli ide restore
+# Or reset tracked .classpath/.project directly from Git (also clears JDT LS .project mutations)
+idempiere-cli ide restore --git
 ```
 
 ## 3. Boot Equinox with JDWP and Automated OSGi Diagnostics
@@ -93,6 +95,12 @@ idempiere-cli dev --debug --watch
 
 # Compile local source plugins before booting, suspend for early Activator breakpoints
 idempiere-cli dev --build --debug --suspend
+
+# Run in the background (logs to .idp/runtime/<profile>/server.log) and manage lifecycle
+idempiere-cli dev --debug --watch --daemon
+idempiere-cli dev status
+idempiere-cli dev restart --build
+idempiere-cli dev stop [--force] [--timeout=15]
 ```
 
 ## 4. Reload Changed Bundles or Query OSGi Console

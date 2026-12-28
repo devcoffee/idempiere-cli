@@ -53,11 +53,11 @@ IntelliJ IDEA Community Edition is free, open-source, runs cleanly on Linux/macO
 4. Re-running `idp ide sync` later updates `.idea/modules/` cleanly and never overwrites `.idea/workspace.xml` (your breakpoints and open tabs are preserved).
 
 ### Daily Loop & Debugging
-1. Boot Equinox in the terminal:
+1. Boot Equinox in the terminal (or add `--daemon` to run in the background):
    ```bash
    idp dev --debug --watch
    ```
-   For early OSGi `Activator` breakpoints, pass `--suspend` (`idp dev --debug --suspend --watch`).
+   Use `idp dev status`, `idp dev restart [--build]`, and `idp dev stop` to inspect or manage the running server. For early OSGi `Activator` breakpoints, pass `--suspend` (`idp dev --debug --suspend --watch`).
 2. In IntelliJ IDEA, select **`Attach to iDempiere Server (JDWP 5005)`** in the top Run/Debug dropdown and click the **Debug** icon.
 3. Set breakpoints directly in any core (`org.adempiere.base`, `org.adempiere.ui.zk`, etc.) or plugin (`idempiere-rest`, `idempiere-mcp`) `.java` file.
 4. When you or an AI agent edit code:

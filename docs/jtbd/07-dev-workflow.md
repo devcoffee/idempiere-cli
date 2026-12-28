@@ -132,6 +132,12 @@ idempiere-cli dev --build --debug --suspend
 
 # Reset Equinox OSGi state cache on startup
 idempiere-cli dev --debug --clean
+
+# Run in the background (logs to .idp/runtime/<profile>/server.log) and manage lifecycle
+idempiere-cli dev --debug --watch --daemon
+idempiere-cli dev status
+idempiere-cli dev restart --build
+idempiere-cli dev stop
 ```
 
 Once Equinox starts, `dev` mounts all local core source modules and plugins via `dev.properties`, connects to the Equinox Gogo console (`localhost:12612`), verifies declared plugins, and automatically runs `diag <id>` on any bundle stuck in `INSTALLED`.

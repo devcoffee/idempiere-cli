@@ -74,7 +74,9 @@ public class BundleWatchService {
         Map<WatchKey, Path> keyToDir = new LinkedHashMap<>();
 
         for (WatchedBundle target : targets) {
-            registerSubtreeIfExists(watchService, target.bundleDir().resolve("src"), target, keyToBundle, keyToDir);
+            for (Path srcDir : DevConfigService.resolveSourceDirs(target.bundleDir())) {
+                registerSubtreeIfExists(watchService, srcDir, target, keyToBundle, keyToDir);
+            }
             registerSubtreeIfExists(watchService, target.bundleDir().resolve("META-INF"), target, keyToBundle, keyToDir);
             registerSubtreeIfExists(watchService, target.bundleDir().resolve("OSGI-INF"), target, keyToBundle, keyToDir);
         }
@@ -167,7 +169,8 @@ public class BundleWatchService {
                         keyToBundle.remove(key);
                         keyToDir.remove(key);
                     }
-                } else if (!pending.isEmpty() && (System.currentTimeMillis() - lastChangeAt) >= DEBOUNCE_MS) {
+                }
+                if (!pending.isEmpty() && (System.currentTimeMillis() - lastChangeAt) >= DEBOUNCE_MS) {
                     List<WatchedBundle> batch = new ArrayList<>(pending);
                     pending.clear();
                     handleChangedBundles(config, batch, idempiereRoot, consoleHost, consolePort);
@@ -291,8 +294,8 @@ public class BundleWatchService {
                     return FileVisitResult.CONTINUE;
                 }
             });
-        } catch (IOException ignored) {
-            // best effort
+        } catch (IOException e) {
+            System.err.println("[idp watch] Warning: Could not register watcher for " + root + ": " + e.getMessage());
         }
     }
 

@@ -467,7 +467,7 @@ public class SourceManager {
         }
     }
 
-    private boolean referencesCoreRepositoryUrl(Path buildDir) {
+    public static boolean referencesCoreRepositoryUrl(Path buildDir) {
         // Check buildDir/pom.xml and any immediate *.parent/pom.xml (e.g. idempiere-rest)
         List<Path> pomsToCheck = new ArrayList<>();
         pomsToCheck.add(buildDir.resolve("pom.xml"));

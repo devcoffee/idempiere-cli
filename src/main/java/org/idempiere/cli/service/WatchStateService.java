@@ -233,9 +233,11 @@ public class WatchStateService {
         if (bundleDir == null || !Files.isDirectory(bundleDir)) {
             return 0L;
         }
+        List<Path> roots = new java.util.ArrayList<>(DevConfigService.resolveSourceDirs(bundleDir));
+        roots.add(bundleDir.resolve("META-INF"));
+        roots.add(bundleDir.resolve("OSGI-INF"));
         long newest = 0L;
-        for (String sub : new String[]{"src", "META-INF", "OSGI-INF"}) {
-            Path root = bundleDir.resolve(sub);
+        for (Path root : roots) {
             if (!Files.isDirectory(root)) {
                 continue;
             }

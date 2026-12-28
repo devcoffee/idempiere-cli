@@ -362,44 +362,99 @@ public class DevConfigService {
         return new ArrayList<>(needsBuild);
     }
 
+    /**
+     * Resolves compiled source root directories for an OSGi bundle by reading {@code source..}
+     * entries from {@code build.properties} (handling layouts like {@code org.adempiere.ui.zk}'s
+     * {@code WEB-INF/src/}), falling back to {@code src/} (and {@code WEB-INF/src/} when present).
+     */
+    public static List<Path> resolveSourceDirs(Path moduleDir) {
+        if (moduleDir == null || !Files.isDirectory(moduleDir)) {
+            return List.of();
+        }
+        Set<Path> dirs = new LinkedHashSet<>();
+        Path buildProps = moduleDir.resolve("build.properties");
+        if (Files.isRegularFile(buildProps)) {
+            try {
+                java.util.Properties props = new java.util.Properties();
+                try (var in = Files.newInputStream(buildProps)) {
+                    props.load(in);
+                }
+                String sourceProp = props.getProperty("source..");
+                if (sourceProp != null && !sourceProp.isBlank()) {
+                    for (String token : sourceProp.split(",")) {
+                        String rel = token.trim();
+                        if (rel.isEmpty()) {
+                            continue;
+                        }
+                        Path candidate = moduleDir.resolve(rel).toAbsolutePath().normalize();
+                        if (Files.isDirectory(candidate)) {
+                            dirs.add(candidate);
+                        }
+                    }
+                }
+            } catch (IOException ignored) {
+                // Fall back to standard conventions
+            }
+        }
+        if (dirs.isEmpty()) {
+            for (String fallback : new String[]{"src", "WEB-INF/src"}) {
+                Path candidate = moduleDir.resolve(fallback).toAbsolutePath().normalize();
+                if (Files.isDirectory(candidate)) {
+                    dirs.add(candidate);
+                }
+            }
+        }
+        return new ArrayList<>(dirs);
+    }
+
     boolean isModuleStale(Path moduleDir) {
-        Path srcDir = moduleDir.resolve("src");
-        if (!Files.isDirectory(srcDir)) {
+        List<Path> srcDirs = resolveSourceDirs(moduleDir);
+        if (srcDirs.isEmpty()) {
             return false;
         }
         Path classesDir = moduleDir.resolve("target/classes");
-        try (Stream<Path> walk = Files.walk(srcDir)) {
-            List<Path> javaFiles = walk
-                    .filter(Files::isRegularFile)
-                    .filter(p -> p.getFileName().toString().endsWith(".java"))
-                    .toList();
-            if (javaFiles.isEmpty()) {
-                return false;
-            }
-            if (!Files.isDirectory(classesDir)) {
-                return true;
-            }
+        try {
             long newestClassMtime = 0L;
-            for (Path javaFile : javaFiles) {
-                Path rel = srcDir.relativize(javaFile);
-                String relStr = rel.toString();
-                String classRel = relStr.substring(0, relStr.length() - ".java".length()) + ".class";
-                Path classFile = classesDir.resolve(classRel);
-                if (!Files.isRegularFile(classFile)) {
-                    // package-info.java may not produce a .class file unless annotated
-                    if ("package-info.java".equals(javaFile.getFileName().toString())) {
-                        continue;
+            boolean anyJava = false;
+            for (Path srcDir : srcDirs) {
+                List<Path> javaFiles;
+                try (Stream<Path> walk = Files.walk(srcDir)) {
+                    javaFiles = walk
+                            .filter(Files::isRegularFile)
+                            .filter(p -> p.getFileName().toString().endsWith(".java"))
+                            .toList();
+                }
+                if (javaFiles.isEmpty()) {
+                    continue;
+                }
+                anyJava = true;
+                if (!Files.isDirectory(classesDir)) {
+                    return true;
+                }
+                for (Path javaFile : javaFiles) {
+                    Path rel = srcDir.relativize(javaFile);
+                    String relStr = rel.toString();
+                    String classRel = relStr.substring(0, relStr.length() - ".java".length()) + ".class";
+                    Path classFile = classesDir.resolve(classRel);
+                    if (!Files.isRegularFile(classFile)) {
+                        // package-info.java may not produce a .class file unless annotated
+                        if ("package-info.java".equals(javaFile.getFileName().toString())) {
+                            continue;
+                        }
+                        return true;
                     }
-                    return true;
+                    long javaMtime = Files.getLastModifiedTime(javaFile).toMillis();
+                    long classMtime = Files.getLastModifiedTime(classFile).toMillis();
+                    if (classMtime > newestClassMtime) {
+                        newestClassMtime = classMtime;
+                    }
+                    if (javaMtime > classMtime) {
+                        return true;
+                    }
                 }
-                long javaMtime = Files.getLastModifiedTime(javaFile).toMillis();
-                long classMtime = Files.getLastModifiedTime(classFile).toMillis();
-                if (classMtime > newestClassMtime) {
-                    newestClassMtime = classMtime;
-                }
-                if (javaMtime > classMtime) {
-                    return true;
-                }
+            }
+            if (!anyJava) {
+                return false;
             }
             if (newestClassMtime > 0) {
                 Path manifest = moduleDir.resolve("META-INF/MANIFEST.MF");

@@ -11,9 +11,12 @@ import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.stream.Stream;
 
 /**
  * Compiles targeted OSGi bundles (external plugins or core iDempiere modules) headlessly
@@ -40,20 +43,7 @@ public class BundleBuildService {
     public boolean buildExternalPlugin(Path pluginDir, Path idempiereRoot) {
         Path normalizedPlugin = pluginDir.toAbsolutePath().normalize();
         Path mavenRoot = findMavenProjectRoot(normalizedPlugin);
-        String mvnExe = resolveMavenExecutable(mavenRoot, idempiereRoot);
-
-        List<String> cmd = new ArrayList<>();
-        cmd.add(mvnExe);
-        cmd.add("test-compile");
-        cmd.add("-o");
-
-        // If mavenRoot is a multi-module parent above pluginDir, target only this module if possible
-        if (!mavenRoot.equals(normalizedPlugin) && Files.isRegularFile(normalizedPlugin.resolve("pom.xml"))) {
-            String relModule = mavenRoot.relativize(normalizedPlugin).toString().replace('\\', '/');
-            cmd.add("-pl");
-            cmd.add(relModule);
-            cmd.add("-am");
-        }
+        List<String> cmd = buildExternalPluginCommand(normalizedPlugin, idempiereRoot, true);
 
         String lockKey = manifestReader.read(normalizedPlugin)
                 .map(OsgiManifestReader.BundleMetadata::symbolicName)
@@ -75,6 +65,35 @@ public class BundleBuildService {
             System.err.println("Error acquiring build lock: " + e.getMessage());
             return false;
         }
+    }
+
+    List<String> buildExternalPluginCommand(Path pluginDir, Path idempiereRoot, boolean offline) {
+        Path normalizedPlugin = pluginDir.toAbsolutePath().normalize();
+        Path mavenRoot = findMavenProjectRoot(normalizedPlugin);
+        String mvnExe = resolveMavenExecutable(mavenRoot, idempiereRoot);
+
+        List<String> cmd = new ArrayList<>();
+        cmd.add(mvnExe);
+        cmd.add("test-compile");
+        if (offline) {
+            cmd.add("-o");
+        }
+
+        // If mavenRoot is a multi-module parent above pluginDir, target only this module if possible
+        if (!mavenRoot.equals(normalizedPlugin) && Files.isRegularFile(normalizedPlugin.resolve("pom.xml"))) {
+            String relModule = mavenRoot.relativize(normalizedPlugin).toString().replace('\\', '/');
+            cmd.add("-pl");
+            cmd.add(relModule);
+            cmd.add("-am");
+        }
+
+        if (idempiereRoot != null) {
+            Path p2Repo = idempiereRoot.toAbsolutePath().normalize().resolve("org.idempiere.p2/target/repository");
+            if (Files.isDirectory(p2Repo) && SourceManager.referencesCoreRepositoryUrl(mavenRoot)) {
+                cmd.add("-Didempiere.core.repository.url=" + p2Repo.toUri());
+            }
+        }
+        return cmd;
     }
 
     /**
@@ -124,8 +143,8 @@ public class BundleBuildService {
 
     /**
      * Computes the Tycho {@code -pl} reactor list for core modules by walking local workspace
-     * {@code Require-Bundle} dependencies and always including {@code org.idempiere.p2.targetplatform}
-     * and {@code org.apache.ecs}.
+     * {@code Require-Bundle}, {@code Fragment-Host}, and {@code Import-Package} dependencies
+     * and always including {@code org.idempiere.p2.targetplatform} and {@code org.apache.ecs}.
      */
     public Set<String> resolveCoreReactorModules(Path idempiereRoot, List<Path> moduleDirs) {
         Set<String> modules = new LinkedHashSet<>();
@@ -134,6 +153,25 @@ public class BundleBuildService {
         }
         if (Files.isDirectory(idempiereRoot.resolve("org.apache.ecs"))) {
             modules.add("org.apache.ecs");
+        }
+
+        Map<String, Path> siblingByBsn = new LinkedHashMap<>();
+        Map<String, List<Path>> siblingByExportedPkg = new LinkedHashMap<>();
+        try (Stream<Path> children = Files.list(idempiereRoot)) {
+            for (Path child : children.filter(Files::isDirectory).sorted().toList()) {
+                if (!Files.isRegularFile(child.resolve("pom.xml"))
+                        || !Files.isRegularFile(child.resolve("META-INF/MANIFEST.MF"))) {
+                    continue;
+                }
+                manifestReader.read(child).ifPresent(meta -> {
+                    siblingByBsn.put(meta.symbolicName(), child);
+                    for (String pkg : meta.exportPackages()) {
+                        siblingByExportedPkg.computeIfAbsent(pkg, k -> new ArrayList<>()).add(child);
+                    }
+                });
+            }
+        } catch (IOException ignored) {
+            // Fall back to direct lookup below
         }
 
         Deque<Path> queue = new ArrayDeque<>(moduleDirs);
@@ -146,17 +184,37 @@ public class BundleBuildService {
             }
             manifestReader.read(current).ifPresent(meta -> {
                 for (String req : meta.requireBundles()) {
-                    Path sibling = idempiereRoot.resolve(req);
-                    if (Files.isRegularFile(sibling.resolve("pom.xml"))
-                            && Files.isRegularFile(sibling.resolve("META-INF/MANIFEST.MF"))
-                            && !visited.contains(req)) {
-                        queue.add(sibling);
+                    Path sibling = siblingByBsn.getOrDefault(req, idempiereRoot.resolve(req));
+                    enqueueIfBuildableSibling(sibling, visited, queue);
+                }
+                if (meta.fragment() && meta.fragmentHost() != null && !meta.fragmentHost().isBlank()) {
+                    Path host = siblingByBsn.getOrDefault(meta.fragmentHost(), idempiereRoot.resolve(meta.fragmentHost()));
+                    enqueueIfBuildableSibling(host, visited, queue);
+                }
+                for (String pkg : meta.importPackages()) {
+                    List<Path> providers = siblingByExportedPkg.get(pkg);
+                    if (providers != null) {
+                        for (Path provider : providers) {
+                            enqueueIfBuildableSibling(provider, visited, queue);
+                        }
                     }
                 }
             });
             modules.add(dirName);
         }
         return modules;
+    }
+
+    private static void enqueueIfBuildableSibling(Path sibling, Set<String> visited, Deque<Path> queue) {
+        if (sibling == null) {
+            return;
+        }
+        String name = sibling.getFileName().toString();
+        if (!visited.contains(name)
+                && Files.isRegularFile(sibling.resolve("pom.xml"))
+                && Files.isRegularFile(sibling.resolve("META-INF/MANIFEST.MF"))) {
+            queue.add(sibling);
+        }
     }
 
     public String resolveMavenExecutable(Path projectRoot, Path idempiereRoot) {

@@ -1474,6 +1474,9 @@ public class DevCommand implements Callable<Integer> {
         @Inject
         DevConfigService devConfigService;
 
+        @Inject
+        WatchStateService watchStateService;
+
         @Override
         public Integer call() {
             try {
@@ -1524,9 +1527,11 @@ public class DevCommand implements Callable<Integer> {
                 }
 
                 if (buildCore) {
-                    if (!sourceManager.buildCoreVerify(resolvedCore, clean, offline, skipTests, true)) {
-                        System.err.println("Error: iDempiere core build failed.");
-                        return ExitCodes.IO_ERROR;
+                    try (Closeable ignoredLock = watchStateService.acquireBuildLock(resolvedCore, "idempiere-core")) {
+                        if (!sourceManager.buildCoreVerify(resolvedCore, clean, offline, skipTests, true)) {
+                            System.err.println("Error: iDempiere core build failed.");
+                            return ExitCodes.IO_ERROR;
+                        }
                     }
                 }
 

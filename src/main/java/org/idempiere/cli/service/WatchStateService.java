@@ -85,11 +85,16 @@ public class WatchStateService {
                 lockFile,
                 StandardOpenOption.CREATE,
                 StandardOpenOption.WRITE);
-        FileLock lock = channel.lock();
+        FileLock lock = channel.tryLock();
+        if (lock == null) {
+            System.out.println("[idp lock] Waiting for concurrent build lock (" + bundleSymbolicName + ")...");
+            lock = channel.lock();
+        }
+        final FileLock heldLock = lock;
         return () -> {
             try {
-                if (lock.isValid()) {
-                    lock.release();
+                if (heldLock.isValid()) {
+                    heldLock.release();
                 }
             } catch (IOException ignored) {
                 // ignore

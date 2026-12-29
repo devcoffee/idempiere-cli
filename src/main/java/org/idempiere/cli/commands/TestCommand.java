@@ -4,13 +4,16 @@ import jakarta.inject.Inject;
 import org.idempiere.cli.model.DevConfig;
 import org.idempiere.cli.service.BundleBuildService;
 import org.idempiere.cli.service.DevConfigService;
+import org.idempiere.cli.service.OsgiManifestReader;
 import org.idempiere.cli.service.ProcessRunner;
+import org.idempiere.cli.service.WatchStateService;
 import org.idempiere.cli.util.CliDefaults;
 import org.idempiere.cli.util.ExitCodes;
 import picocli.CommandLine.Command;
 import picocli.CommandLine.Option;
 import picocli.CommandLine.Parameters;
 
+import java.io.Closeable;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -92,6 +95,12 @@ public class TestCommand implements Callable<Integer> {
     @Inject
     ProcessRunner processRunner;
 
+    @Inject
+    WatchStateService watchStateService;
+
+    @Inject
+    OsgiManifestReader manifestReader;
+
     @Override
     public Integer call() {
         try {
@@ -130,13 +139,29 @@ public class TestCommand implements Callable<Integer> {
                 return ExitCodes.SUCCESS;
             }
 
-            int exit = processRunner.runLiveInDirWithTimeout(
-                    targetDir, null, CliDefaults.TIMEOUT_LONG, cmd.toArray(String[]::new));
-            return exit == 0 ? ExitCodes.SUCCESS : ExitCodes.IO_ERROR;
+            Path lockRoot = isCoreRepo ? targetDir : (idempiereRoot != null ? idempiereRoot : targetDir);
+            String lockKey = resolveLockKey(isCoreRepo, targetDir, manifestReader);
+            try (Closeable ignoredLock = watchStateService.acquireBuildLock(lockRoot, lockKey)) {
+                int exit = processRunner.runLiveInDirWithTimeout(
+                        targetDir, null, CliDefaults.TIMEOUT_LONG, cmd.toArray(String[]::new));
+                return exit == 0 ? ExitCodes.SUCCESS : ExitCodes.IO_ERROR;
+            }
         } catch (Exception e) {
             System.err.println("Error running tests: " + e.getMessage());
             return ExitCodes.IO_ERROR;
         }
+    }
+
+    public static String resolveLockKey(boolean isCoreRepo, Path targetDir, OsgiManifestReader manifestReader) {
+        if (isCoreRepo) {
+            return "idempiere-core";
+        }
+        if (manifestReader != null && targetDir != null) {
+            return manifestReader.read(targetDir)
+                    .map(OsgiManifestReader.BundleMetadata::symbolicName)
+                    .orElse(targetDir.getFileName().toString());
+        }
+        return targetDir != null ? targetDir.getFileName().toString() : "plugin";
     }
 
     public static List<String> buildTestCommand(

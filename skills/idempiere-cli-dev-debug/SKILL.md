@@ -66,10 +66,10 @@ env:
 ## 2. Synchronize IDE Project and Debug Configs
 
 ```bash
-# Default: IntelliJ IDEA (.idea/ with modules + Remote Debug 5005/5006; touches zero tracked files)
+# Default: IntelliJ IDEA (.idea/ with modules + Remote Debug jdwp.port / +1; touches zero tracked files)
 idempiere-cli ide sync
 
-# Eclipse: generate .eclipse/Attach_iDempiere_Server_5005.launch & Tests_5006.launch (touches zero tracked files)
+# Eclipse: generate .eclipse/Attach_iDempiere_Server_<port>.launch & Tests_<port+1>.launch (touches zero tracked files)
 idempiere-cli ide sync --ide=eclipse
 
 # Opt-in: VS Code / Antigravity / Cursor (also rewrites .classpath/.project with backups in .idp/backups/)
@@ -133,7 +133,7 @@ idempiere-cli mcp inspect --with-token
 # Run a single core JUnit/OSGi test
 idempiere-cli test PoExporterTest#testMethod
 
-# Suspend test JVM on JDWP port 5006 so VS Code / IntelliJ IDEA can attach
+# Suspend test JVM on JDWP port (runtime.jdwp.port + 1, default 5006) so VS Code / IntelliJ IDEA can attach
 idempiere-cli test PoExporterTest --debug
 ```
 

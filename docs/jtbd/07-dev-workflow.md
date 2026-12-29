@@ -104,7 +104,7 @@ idempiere-cli ide sync --ide=all
 ```
 
 This generates:
-- **IntelliJ IDEA (default):** `.idea/modules/*.iml` (linking sibling workspace modules directly), `.idea/modules.xml`, `.idea/misc.xml`, `.idea/compiler.xml`, and Remote JVM Debug run configurations for `localhost:5005` (server) and `localhost:5006` (tests).
+- **IntelliJ IDEA (default):** `.idea/modules/*.iml` (linking sibling workspace modules directly), `.idea/modules.xml`, `.idea/misc.xml`, `.idea/compiler.xml`, and Remote JVM Debug run configurations for `runtime.jdwp.port` (default `5005`, server) and `runtime.jdwp.port + 1` (default `5006`, tests).
 - **VS Code (`--ide=vscode` or `--ide=all`):** updated `.classpath`/`.project` for all local core modules and `path:` plugins (backed up in `.idp/backups/`), `.vscode/launch.json` (with step filters), `.vscode/settings.json` (Java 17 runtime, m2e disabled), and `idempiere-dev.code-workspace`.
 
 If you used `--ide=vscode` or `--ide=all`, restore the original PDE `.classpath`/`.project` files before committing:
@@ -181,7 +181,7 @@ Run JUnit/OSGi tests in `org.idempiere.test` (automatically supplying the requir
 # Run a single test class or method
 idempiere-cli test PoExporterTest#testExport
 
-# Suspend test JVM on JDWP port 5006 so VS Code / IntelliJ IDEA can attach
+# Suspend test JVM on JDWP port (runtime.jdwp.port + 1, default 5006) so VS Code / IntelliJ IDEA can attach
 idempiere-cli test PoExporterTest --debug
 
 # Preview the exact Maven command

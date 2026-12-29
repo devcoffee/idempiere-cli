@@ -47,7 +47,7 @@ IntelliJ IDEA Community Edition is free, open-source, runs cleanly on Linux/macO
    - `.idea/modules/*.iml` — one module per core bundle and local `path:` plugin, with sibling module references (`<orderEntry type="module">`) and external OSGi JARs + `-sources.jar` attachments.
    - `.idea/modules.xml` — groups modules cleanly under `core` and `plugins`.
    - `.idea/misc.xml` & `.idea/compiler.xml` — configured for Java 17.
-   - `.idea/runConfigurations/Attach_to_iDempiere_Server.xml` (`localhost:5005`) and `Attach_to_iDempiere_Tests.xml` (`localhost:5006`).
+   - `.idea/runConfigurations/Attach_to_iDempiere_Server.xml` (`runtime.jdwp.port`, default `5005`) and `Attach_to_iDempiere_Tests.xml` (`runtime.jdwp.port + 1`, default `5006`).
 2. Open the workspace directory (e.g. `idempiere-master-2/`) in IntelliJ IDEA.
 3. On first open, confirm Project SDK **`17`** points to your JDK 17 installation (**File -> Project Structure -> Project -> SDK**).
 4. Re-running `idp ide sync` later updates `.idea/modules/` cleanly and never overwrites `.idea/workspace.xml` (your breakpoints and open tabs are preserved).
@@ -63,7 +63,7 @@ IntelliJ IDEA Community Edition is free, open-source, runs cleanly on Linux/macO
 4. When you or an AI agent edit code:
    - `idp dev --debug --watch` compiles the changed module via Tycho and live-reloads it in Equinox.
    - For instant method-body hot-swap while debugging in IntelliJ, press **Ctrl+Shift+F9** (*Build -> Recompile*) after editing a file in IntelliJ.
-5. For unit tests, run `idp test PoExporterTest#testMethod --debug` and attach **`Attach to iDempiere Tests (JDWP 5006)`**.
+5. For unit tests, run `idp test PoExporterTest#testMethod --debug` and attach **`Attach to iDempiere Tests (JDWP <port+1>)`** (default `5006`).
 
 ---
 
@@ -80,7 +80,7 @@ This replaces Eclipse PDE's `.launch` configuration management (adding/starting 
    ```
    This writes:
    - `.eclipse/Attach_iDempiere_Server_5005.launch`
-   - `.eclipse/Attach_iDempiere_Tests_5006.launch`
+   - `.eclipse/Attach_iDempiere_Tests_5006.launch` *(uses `runtime.jdwp.port + 1`)*
 2. In Eclipse:
    - Import the launch configs once via **File -> Import -> Run/Debug -> Launch Configurations** and select the `.eclipse/` folder.
    - Enable **Preferences -> General -> Workspace -> Refresh using native hooks or polling** so Eclipse automatically sees edits made by AI coding agents on disk.
@@ -119,7 +119,7 @@ VS Code and VS Code-based AI editors (Antigravity, Cursor, Windsurf) use Eclipse
    - Backs up original `.classpath` and `.project` files once to `.idp/backups/`.
    - Resolves OSGi `Require-Bundle`, `Import-Package` (including split packages), `Fragment-Host`, attached fragments, and compile-only `org.osgi.service.component.annotations` into explicit `.classpath` entries across all core and plugin modules.
    - Strips `m2e` / `pde` builders and natures from `.project` so JDT LS does not run broken Maven imports, and creates `.settings/org.eclipse.jdt.core.prefs` pinned to Java `17` if missing so VS Code's bundled JDK cannot emit incompatible bytecode.
-   - Writes `.vscode/settings.json` (Java 17 runtime, `java.import.maven.enabled: false`, debug display settings), `.vscode/launch.json` (JDWP `5005` / `5006` with `stepFilters`, `"projectName": "idempiere-debug-all"`, and `"sourcePaths"`), `idempiere-dev.code-workspace`, and a zero-source synthetic debug umbrella project under `.idp/vscode-debug/` (`idempiere-debug-all`) referencing every synced workspace module so Watch, Debug Console evaluation, hovers, and conditional breakpoints work across all core and plugin bundles in one session.
+   - Writes `.vscode/settings.json` (Java 17 runtime, `java.import.maven.enabled: false`, debug display settings), `.vscode/launch.json` (JDWP `runtime.jdwp.port` / `+1`, default `5005` / `5006`, with `stepFilters`, `"projectName": "idempiere-debug-all"`, and `"sourcePaths"`), `idempiere-dev.code-workspace`, and a zero-source synthetic debug umbrella project under `.idp/vscode-debug/` (`idempiere-debug-all`) referencing every synced workspace module so Watch, Debug Console evaluation, hovers, and conditional breakpoints work across all core and plugin bundles in one session.
 2. Open `idempiere-dev.code-workspace` (or the workspace folder) in VS Code / Antigravity.
 3. If JDT LS had stale cached errors from before running `idp ide sync --ide=vscode`, run **`Java: Clean Java Language Server Workspace`** -> **Reload and delete** once from the Command Palette (`Ctrl+Shift+P`).
 

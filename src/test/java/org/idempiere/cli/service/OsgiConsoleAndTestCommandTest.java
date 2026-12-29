@@ -50,6 +50,12 @@ class OsgiConsoleAndTestCommandTest {
 
         assertEquals("idempiere-core", TestCommand.resolveLockKey(true, java.nio.file.Path.of("idempiere"), null));
         assertEquals("my-plugin", TestCommand.resolveLockKey(false, java.nio.file.Path.of("my-plugin"), null));
+
+        org.idempiere.cli.model.DevConfig cfg = new org.idempiere.cli.model.DevConfig();
+        cfg.getRuntime().getJdwp().setPort(5015);
+        assertEquals(5016, TestCommand.resolveTestDebugPort(null, cfg));
+        assertEquals(5020, TestCommand.resolveTestDebugPort(5020, cfg));
+        assertEquals(5006, TestCommand.resolveTestDebugPort(null, null));
     }
 
     @Test

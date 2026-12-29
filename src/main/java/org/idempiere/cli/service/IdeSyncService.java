@@ -1071,12 +1071,13 @@ public class IdeSyncService {
         attachServer.put("stepFilters", buildStepFilters());
         configs.add(attachServer);
 
+        int testJdwpPort = jdwpPort + 1;
         Map<String, Object> attachTests = new LinkedHashMap<>();
         attachTests.put("type", "java");
-        attachTests.put("name", "Attach to iDempiere Tests (JDWP 5006)");
+        attachTests.put("name", "Attach to iDempiere Tests (JDWP " + testJdwpPort + ")");
         attachTests.put("request", "attach");
         attachTests.put("hostName", "localhost");
-        attachTests.put("port", 5006);
+        attachTests.put("port", testJdwpPort);
         if (debugProjectName != null && !debugProjectName.isBlank()) {
             attachTests.put("projectName", debugProjectName);
         }
@@ -1202,8 +1203,9 @@ public class IdeSyncService {
                 StandardCharsets.UTF_8);
         created.add(serverDebugXml);
 
+        int testJdwpPort = jdwpPort + 1;
         Path testDebugXml = runConfigsDir.resolve("Attach_to_iDempiere_Tests.xml");
-        Files.writeString(testDebugXml, buildIdeaRemoteDebugXml("Attach to iDempiere Tests (JDWP 5006)", 5006),
+        Files.writeString(testDebugXml, buildIdeaRemoteDebugXml("Attach to iDempiere Tests (JDWP " + testJdwpPort + ")", testJdwpPort),
                 StandardCharsets.UTF_8);
         created.add(testDebugXml);
 
@@ -1291,8 +1293,8 @@ public class IdeSyncService {
 
     /**
      * Generates Eclipse Remote Java Application {@code .launch} files under {@code <baseDir>/.eclipse/}
-     * so Eclipse users can attach to {@code idp dev --debug} (port 5005) and {@code idp test --debug} (port 5006)
-     * without modifying any PDE {@code .classpath} or {@code .project} files.
+     * so Eclipse users can attach to {@code idp dev --debug} (port {@code jdwpPort}) and {@code idp test --debug}
+     * (port {@code jdwpPort + 1}) without modifying any PDE {@code .classpath} or {@code .project} files.
      */
     private List<Path> generateEclipseLaunchFiles(
             Path baseDir,
@@ -1311,8 +1313,9 @@ public class IdeSyncService {
         Files.writeString(serverLaunch, buildEclipseRemoteLaunchXml(anchorProject, jdwpPort), StandardCharsets.UTF_8);
         created.add(serverLaunch);
 
-        Path testLaunch = eclipseDir.resolve("Attach_iDempiere_Tests_5006.launch");
-        Files.writeString(testLaunch, buildEclipseRemoteLaunchXml(anchorProject, 5006), StandardCharsets.UTF_8);
+        int testJdwpPort = jdwpPort + 1;
+        Path testLaunch = eclipseDir.resolve("Attach_iDempiere_Tests_" + testJdwpPort + ".launch");
+        Files.writeString(testLaunch, buildEclipseRemoteLaunchXml(anchorProject, testJdwpPort), StandardCharsets.UTF_8);
         created.add(testLaunch);
 
         return created;

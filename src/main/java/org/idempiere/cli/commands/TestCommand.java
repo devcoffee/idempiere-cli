@@ -77,8 +77,8 @@ public class TestCommand implements Callable<Integer> {
     @Option(names = {"--debug"}, description = "Suspend test JVM with JDWP so an editor debugger can attach")
     boolean debug;
 
-    @Option(names = {"--debug-port"}, description = "JDWP debug port for tests (default: 5006)", defaultValue = "5006")
-    int debugPort;
+    @Option(names = {"--debug-port"}, description = "JDWP debug port for tests (default: runtime.jdwp.port + 1 from idempiere.dev.yaml, or 5006)")
+    Integer debugPort;
 
     @Option(names = {"--offline", "-o"}, description = "Pass -o to Maven for faster offline Tycho execution")
     boolean offline;
@@ -105,9 +105,10 @@ public class TestCommand implements Callable<Integer> {
     public Integer call() {
         try {
             Path idempiereRoot = null;
+            DevConfig config = null;
             Optional<Path> foundConfig = devConfigService.findConfigFile(configPath, Path.of("."));
             if (foundConfig.isPresent()) {
-                DevConfig config = devConfigService.load(foundConfig.get());
+                config = devConfigService.load(foundConfig.get());
                 idempiereRoot = config.resolvePath(config.getRuntime().getIdempiere());
             }
 
@@ -127,11 +128,12 @@ public class TestCommand implements Callable<Integer> {
 
             boolean isCoreRepo = Files.isDirectory(targetDir.resolve("org.idempiere.test"));
             String mvnExe = bundleBuildService.resolveMavenExecutable(targetDir, idempiereRoot);
+            int effectiveDebugPort = resolveTestDebugPort(debugPort, config);
 
-            List<String> cmd = buildTestCommand(mvnExe, isCoreRepo, testSelector, debug, debugPort, offline);
+            List<String> cmd = buildTestCommand(mvnExe, isCoreRepo, testSelector, debug, effectiveDebugPort, offline);
 
             if (debug) {
-                System.out.println("Test JDWP enabled: attach your editor debugger to localhost:" + debugPort);
+                System.out.println("Test JDWP enabled: attach your editor debugger to localhost:" + effectiveDebugPort);
             }
             if (dryRun) {
                 System.out.println("WorkDir: " + targetDir);
@@ -150,6 +152,17 @@ public class TestCommand implements Callable<Integer> {
             System.err.println("Error running tests: " + e.getMessage());
             return ExitCodes.IO_ERROR;
         }
+    }
+
+    public static int resolveTestDebugPort(Integer explicitPort, DevConfig config) {
+        if (explicitPort != null && explicitPort > 0) {
+            return explicitPort;
+        }
+        if (config != null && config.getRuntime() != null && config.getRuntime().getJdwp() != null
+                && config.getRuntime().getJdwp().getPort() > 0) {
+            return config.getRuntime().getJdwp().getPort() + 1;
+        }
+        return 5006;
     }
 
     public static String resolveLockKey(boolean isCoreRepo, Path targetDir, OsgiManifestReader manifestReader) {

@@ -173,7 +173,7 @@ Synchronize IDE project metadata and generate editor debug/workspace configs (de
 
 ```bash
 idempiere-cli ide sync                           # Default: IntelliJ IDEA (.idea/, zero tracked-file changes)
-idempiere-cli ide sync --ide=eclipse             # Eclipse Remote Java Application .launch files (5005/5006)
+idempiere-cli ide sync --ide=eclipse             # Eclipse Remote Java Application .launch files (jdwp.port / +1)
 idempiere-cli ide sync --ide=vscode              # Opt-in: VS Code / Antigravity / Cursor JDT LS configs
 idempiere-cli ide restore                        # Restore backed-up PDE .classpath/.project files (and remove generated jdt.core.prefs)
 idempiere-cli ide restore --git                  # Also reset tracked .classpath/.project via 'git checkout --' across core and plugins
@@ -208,7 +208,7 @@ Run headless JUnit/OSGi Tycho tests for iDempiere core (`org.idempiere.test`) or
 
 ```bash
 idempiere-cli test PoExporterTest
-idempiere-cli test PoExporterTest#testExport --debug --debug-port=5006
+idempiere-cli test PoExporterTest#testExport --debug --debug-port=5006  # default: runtime.jdwp.port + 1 (or 5006)
 idempiere-cli test PoExporterTest --dry-run
 ```
 

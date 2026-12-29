@@ -7,6 +7,7 @@ public class SetupConfig {
 
     private Path sourceDir;
     private Path eclipseDir;
+    private String ide = "eclipse";
     private String branch = CliDefaults.GIT_BRANCH;
     private String repositoryUrl = CliDefaults.IDEMPIERE_REPO_URL;
     private String dbType = CliDefaults.DB_TYPE;
@@ -19,6 +20,8 @@ public class SetupConfig {
     private String httpHost = CliDefaults.HTTP_BIND_ADDRESS;
     private int httpPort = CliDefaults.HTTP_PORT;
     private int httpsPort = CliDefaults.HTTPS_PORT;
+    private String keystorePass = "myPassword";
+    private String javaOptions = "-Xmx2048M";
     private boolean useDocker;
     private String dockerContainerName = CliDefaults.DOCKER_CONTAINER_NAME;
     private String dockerPostgresVersion = CliDefaults.DOCKER_POSTGRES_VERSION;
@@ -29,6 +32,9 @@ public class SetupConfig {
     private boolean skipDb;
     private boolean skipWorkspace;
     private boolean includeRest;
+    private boolean includeMcp;
+    private String restRepositoryUrl = CliDefaults.IDEMPIERE_REST_REPO_URL;
+    private String mcpRepositoryUrl = CliDefaults.IDEMPIERE_MCP_REPO_URL;
     private boolean installCopilot;
     private boolean nonInteractive;
     private boolean continueOnError;
@@ -48,6 +54,18 @@ public class SetupConfig {
 
     public void setEclipseDir(Path eclipseDir) {
         this.eclipseDir = eclipseDir;
+    }
+
+    public String getIde() {
+        return ide != null && !ide.isBlank() ? ide : "eclipse";
+    }
+
+    public void setIde(String ide) {
+        this.ide = ide;
+    }
+
+    public boolean isEclipseIde() {
+        return "eclipse".equalsIgnoreCase(getIde());
     }
 
     public String getBranch() {
@@ -146,6 +164,22 @@ public class SetupConfig {
         this.httpsPort = httpsPort;
     }
 
+    public String getKeystorePass() {
+        return keystorePass;
+    }
+
+    public void setKeystorePass(String keystorePass) {
+        this.keystorePass = keystorePass;
+    }
+
+    public String getJavaOptions() {
+        return javaOptions;
+    }
+
+    public void setJavaOptions(String javaOptions) {
+        this.javaOptions = javaOptions;
+    }
+
     public boolean isUseDocker() {
         return useDocker;
     }
@@ -224,6 +258,30 @@ public class SetupConfig {
 
     public void setIncludeRest(boolean includeRest) {
         this.includeRest = includeRest;
+    }
+
+    public boolean isIncludeMcp() {
+        return includeMcp;
+    }
+
+    public void setIncludeMcp(boolean includeMcp) {
+        this.includeMcp = includeMcp;
+    }
+
+    public String getRestRepositoryUrl() {
+        return restRepositoryUrl;
+    }
+
+    public void setRestRepositoryUrl(String restRepositoryUrl) {
+        this.restRepositoryUrl = restRepositoryUrl;
+    }
+
+    public String getMcpRepositoryUrl() {
+        return mcpRepositoryUrl;
+    }
+
+    public void setMcpRepositoryUrl(String mcpRepositoryUrl) {
+        this.mcpRepositoryUrl = mcpRepositoryUrl;
     }
 
     public boolean isInstallCopilot() {

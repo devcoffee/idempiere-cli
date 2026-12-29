@@ -90,9 +90,27 @@ class SetupDevEnvCommandTest {
     }
 
     @Test
-    @Launch(value = {"setup-dev-env", "--ide=vscode", "--dry-run"}, exitCode = 1)
+    @Launch(value = {"setup-dev-env", "--ide=invalid-ide", "--dry-run"}, exitCode = 1)
     void testUnsupportedIdeFailsValidation(LaunchResult result) {
         assertEquals(1, result.exitCode());
         assertTrue(result.getErrorOutput().contains("Unsupported IDE"));
+    }
+
+    @Test
+    @Launch({"setup-dev-env", "--ide=vscode", "--dry-run"})
+    void testVscodeIdePassesValidation(LaunchResult result) {
+        assertEquals(0, result.exitCode());
+    }
+
+    @Test
+    @Launch({"setup-dev-env", "--ide=idea", "--dry-run"})
+    void testIdeaIdePassesValidation(LaunchResult result) {
+        assertEquals(0, result.exitCode());
+    }
+
+    @Test
+    @Launch({"setup-dev-env", "--ide=none", "--dry-run"})
+    void testNoneIdePassesValidation(LaunchResult result) {
+        assertEquals(0, result.exitCode());
     }
 }

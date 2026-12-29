@@ -4,9 +4,11 @@ set -e
 # iDempiere CLI Installer
 # Usage: curl -fsSL https://raw.githubusercontent.com/devcoffee/idempiere-cli/main/install.sh | bash
 
-REPO="devcoffee/idempiere-cli"
+REPO="${REPO:-devcoffee/idempiere-cli}"
 INSTALL_DIR="${INSTALL_DIR:-/usr/local/bin}"
 BINARY_NAME="idempiere-cli"
+ALIAS_NAME="idp"
+INSTALL_ALIAS="${INSTALL_ALIAS:-true}"
 
 # Colors for output
 RED='\033[0;31m'
@@ -113,6 +115,27 @@ install() {
     info "Installing to: ${target_file}"
     mv "${tmpdir}/${filename}" "$target_file"
 
+    # Optionally install short 'idp' alias alongside idempiere-cli
+    if [ "$INSTALL_ALIAS" = "true" ]; then
+        local alias_file="${target_dir}/${ALIAS_NAME}"
+        if [ "$os" = "windows" ]; then
+            alias_file="${alias_file}.exe"
+            if [ ! -e "$alias_file" ]; then
+                cp "$target_file" "$alias_file"
+                info "Installed short alias: ${alias_file}"
+            else
+                warn "Skipping '${ALIAS_NAME}' alias because ${alias_file} already exists."
+            fi
+        else
+            if [ ! -e "$alias_file" ] || [ -L "$alias_file" ]; then
+                ln -sf "$target_file" "$alias_file"
+                info "Installed short alias: ${alias_file} -> ${target_file}"
+            else
+                warn "Skipping '${ALIAS_NAME}' alias because non-symlink ${alias_file} already exists."
+            fi
+        fi
+    fi
+
     # Verify installation
     if [ -x "$target_file" ]; then
         info "Installation successful!"
@@ -187,7 +210,7 @@ install() {
             fi
         fi
 
-        echo "Run 'idempiere-cli doctor' to verify your environment."
+        echo "Run 'idempiere-cli doctor' (or 'idp doctor') to verify your environment."
         echo ""
     else
         error "Installation failed"
@@ -202,8 +225,10 @@ show_help() {
     echo "  curl -fsSL https://raw.githubusercontent.com/${REPO}/main/install.sh | bash"
     echo ""
     echo "Options (via environment variables):"
-    echo "  VERSION=x.x.x     Install specific version (default: latest)"
-    echo "  INSTALL_DIR=/path Install to specific directory (default: /usr/local/bin)"
+    echo "  VERSION=x.x.x       Install specific version (default: latest)"
+    echo "  INSTALL_DIR=/path   Install to specific directory (default: /usr/local/bin)"
+    echo "  INSTALL_ALIAS=false Skip installing the short 'idp' alias (default: true)"
+    echo "  REPO=owner/repo     Override GitHub repository (default: devcoffee/idempiere-cli)"
     echo ""
     echo "Examples:"
     echo "  # Install latest version"

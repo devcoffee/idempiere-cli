@@ -3,6 +3,7 @@ package org.idempiere.cli.service;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import org.idempiere.cli.model.SetupConfig;
+import org.idempiere.cli.service.check.DockerCheck;
 import java.io.IOException;
 import java.net.ServerSocket;
 import java.nio.file.Files;
@@ -85,8 +86,80 @@ public class DatabaseManager {
     }
 
     /**
+     * Configures iDempiere runtime files ({@code idempiere.properties}, {@code idempiereEnv.properties},
+     * {@code hazelcast.xml}, {@code .idpass}, and {@code jettyhome/}) against an existing or newly seeded
+     * database without running full {@code setup-dev-env} clone/build/IDE steps.
+     *
+     * @param config            database, Jetty, and source directory configuration
+     * @param importSeedIfEmpty if true and the target DB is empty/missing, import seed data via RUN_ImportIdempiere.sh
+     * @param runMigrations     if true, apply pending SQL migrations and sign the database after configuration
+     * @return true if setup completed successfully
+     */
+    public boolean configureRuntime(SetupConfig config, boolean importSeedIfEmpty, boolean runMigrations) {
+        Path sourceDir = config.getSourceDir();
+        Path productDir = findProductDirectory(sourceDir);
+        if (productDir == null) {
+            System.err.println("  Product directory not found under: " + sourceDir);
+            System.err.println("  Build iDempiere first with './mvnw verify' or pass --dir pointing to a built product.");
+            return false;
+        }
+
+        boolean appConnected = validateAppConnection(config);
+        boolean adminConnected = appConnected || validateAdminConnection(config);
+        if (!appConnected && !adminConnected) {
+            System.err.println("  Could not connect to database at "
+                    + config.getDbHost() + ":" + config.getDbPort()
+                    + " (db=" + config.getDbName() + ", user=" + config.getDbUser() + ").");
+            System.err.println("  Verify database host/port/credentials and that the database server is running.");
+            return false;
+        }
+
+        boolean dbHasData = appConnected && !isDatabaseEmpty(config);
+        if (!dbHasData) {
+            if (!importSeedIfEmpty) {
+                System.err.println("  Database '" + config.getDbName() + "' appears empty or does not exist yet.");
+                System.err.println("  Pass --import-seed (with --db-admin-pass) to initialize it from iDempiere seed data,");
+                System.err.println("  or double-check --db-name / --db-user / --db-pass.");
+                return false;
+            }
+            if (!adminConnected) {
+                System.err.println("  Admin database connection is required to import seed data. Check --db-admin-pass.");
+                return false;
+            }
+            if (sessionLogger != null) {
+                sessionLogger.logInfo("Database is empty, importing seed data for runtime setup");
+            }
+            if (!importSeedData(config, true)) {
+                return false;
+            }
+            if (runMigrations && !runMigrations(config)) {
+                return false;
+            }
+            return true;
+        }
+
+        System.out.println("  Connected to existing database: " + config.getDbConnectionString());
+        System.out.println("  Running console setup (DB + Jetty + Hazelcast)...");
+        if (!runConsoleSetup(productDir, config, true, true)) {
+            System.err.println("  Console setup failed.");
+            return false;
+        }
+
+        if (!productDir.toAbsolutePath().normalize().equals(sourceDir.toAbsolutePath().normalize())) {
+            copyConfigToSource(productDir, sourceDir);
+        }
+
+        if (runMigrations) {
+            if (!runMigrations(config)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
      * Ensure configuration files exist (myEnvironment.sh, idempiereEnv.properties, etc.)
-     * These are needed for migrations and other operations.
+     * and are copied into {@code sourceDir} so {@code idp dev} and {@code ./mvnw clean} preserve them.
      */
     private boolean ensureConfigFiles(SetupConfig config) {
         Path sourceDir = config.getSourceDir();
@@ -99,10 +172,13 @@ public class DatabaseManager {
         Path myEnvScript = productDir.resolve("utils/myEnvironment.sh");
         if (!Files.exists(myEnvScript)) {
             System.out.println("  Configuration files not found. Running console setup...");
-            if (!runConsoleSetup(productDir, config)) {
+            if (!runConsoleSetup(productDir, config, true, false)) {
                 System.err.println("  Console setup failed.");
                 return false;
             }
+        }
+        if (!productDir.toAbsolutePath().normalize().equals(sourceDir.toAbsolutePath().normalize())) {
+            copyConfigToSource(productDir, sourceDir);
         }
         return true;
     }
@@ -124,8 +200,9 @@ public class DatabaseManager {
         }
 
         // Create new container
+        String dockerCmd = resolveDockerCmd();
         int exitCode = processRunner.runLive(
-                "docker", "run", "-d",
+                dockerCmd, "run", "-d",
                 "--name", containerName,
                 "-p", config.getDbPort() + ":5432",
                 "-e", "POSTGRES_PASSWORD=" + config.getDbAdminPass(),
@@ -160,8 +237,9 @@ public class DatabaseManager {
 
         // Create new container using gvenzl/oracle-xe image
         // This image supports APP_USER and APP_USER_PASSWORD environment variables
+        String dockerCmd = resolveDockerCmd();
         int exitCode = processRunner.runLive(
-                "docker", "run", "-d",
+                dockerCmd, "run", "-d",
                 "--name", containerName,
                 "-p", config.getDbPort() + ":1521",
                 "-e", "ORACLE_PASSWORD=" + config.getDbAdminPass(),
@@ -193,14 +271,15 @@ public class DatabaseManager {
     }
 
     private ExistingContainerResult ensureExistingContainerReady(String containerName) {
-        ProcessRunner.RunResult inspectResult = processRunner.run("docker", "inspect", containerName);
+        String dockerCmd = resolveDockerCmd();
+        ProcessRunner.RunResult inspectResult = processRunner.run(dockerCmd, "inspect", containerName);
         if (!inspectResult.isSuccess()) {
             return ExistingContainerResult.NOT_FOUND;
         }
 
         System.out.println("  Container '" + containerName + "' already exists.");
         ProcessRunner.RunResult runningState = processRunner.run(
-                "docker", "inspect", "-f", "{{.State.Running}}", containerName
+                dockerCmd, "inspect", "-f", "{{.State.Running}}", containerName
         );
         if (runningState.isSuccess() && "true".equals(runningState.output().trim())) {
             System.out.println("  Container is already running.");
@@ -208,7 +287,7 @@ public class DatabaseManager {
         }
 
         System.out.println("  Starting existing container...");
-        int startExit = processRunner.runLive("docker", "start", containerName);
+        int startExit = processRunner.runLive(dockerCmd, "start", containerName);
         return startExit == 0 ? ExistingContainerResult.READY : ExistingContainerResult.FAILED;
     }
 
@@ -250,25 +329,74 @@ public class DatabaseManager {
         return false;
     }
 
-    private boolean validatePostgresConnection(SetupConfig config) {
-        // When using Docker, use docker exec to run psql inside the container
-        if (config.isUseDocker()) {
-            ProcessRunner.RunResult result = processRunner.run(
-                    "docker", "exec", config.getDockerContainerName(),
-                    "psql", "-U", "postgres", "-c", "SELECT 1"
+    /**
+     * Validates connectivity as the application user against the target iDempiere database
+     * (does not require database superuser/admin credentials).
+     */
+    public boolean validateAppConnection(SetupConfig config) {
+        if ("postgresql".equals(config.getDbType())) {
+            if (config.isUseDocker()) {
+                ProcessRunner.RunResult result = processRunner.run(
+                        resolveDockerCmd(), "exec", config.getDockerContainerName(),
+                        "psql", "-U", config.getDbUser(), "-d", config.getDbName(), "-c", "SELECT 1"
+                );
+                return result.isSuccess();
+            }
+            Map<String, String> env = Map.of("PGPASSWORD", config.getDbPass() != null ? config.getDbPass() : "");
+            ProcessRunner.RunResult result = processRunner.runWithEnv(env,
+                    "psql", "-h", config.getDbHost(),
+                    "-p", String.valueOf(config.getDbPort()),
+                    "-U", config.getDbUser(),
+                    "-d", config.getDbName(),
+                    "-c", "SELECT 1"
             );
             return result.isSuccess();
+        } else if ("oracle".equals(config.getDbType())) {
+            return validateOracleConnection(config);
         }
+        return false;
+    }
 
-        // Otherwise, use local psql client
-        Map<String, String> env = Map.of("PGPASSWORD", config.getDbAdminPass());
-        ProcessRunner.RunResult result = processRunner.runWithEnv(env,
-                "psql", "-h", config.getDbHost(),
-                "-p", String.valueOf(config.getDbPort()),
-                "-U", "postgres",
-                "-c", "SELECT 1"
-        );
-        return result.isSuccess();
+    /**
+     * Validates connectivity as the database administrator ({@code postgres} / {@code system}).
+     */
+    public boolean validateAdminConnection(SetupConfig config) {
+        if ("postgresql".equals(config.getDbType())) {
+            if (config.isUseDocker()) {
+                ProcessRunner.RunResult result = processRunner.run(
+                        resolveDockerCmd(), "exec", config.getDockerContainerName(),
+                        "psql", "-U", "postgres", "-c", "SELECT 1"
+                );
+                return result.isSuccess();
+            }
+            Map<String, String> env = Map.of("PGPASSWORD", config.getDbAdminPass() != null ? config.getDbAdminPass() : "");
+            ProcessRunner.RunResult result = processRunner.runWithEnv(env,
+                    "psql", "-h", config.getDbHost(),
+                    "-p", String.valueOf(config.getDbPort()),
+                    "-U", "postgres",
+                    "-c", "SELECT 1"
+            );
+            return result.isSuccess();
+        } else if ("oracle".equals(config.getDbType())) {
+            if (config.isUseDocker()) {
+                ProcessRunner.RunResult result = runOracleQueryInDocker(
+                        config.getOracleDockerContainer(),
+                        "system/" + config.getDbAdminPass() + "@//localhost:1521/XEPDB1",
+                        "SELECT 1 FROM DUAL;"
+                );
+                return isOracleSelectOneSuccess(result);
+            }
+            String connStr = "system/" + config.getDbAdminPass() + "@"
+                    + config.getDbHost() + ":" + config.getDbPort() + "/" + config.getDbName();
+            ProcessRunner.RunResult result = runOracleQueryLocal(connStr, "SELECT 1 FROM DUAL;");
+            return isOracleSelectOneSuccess(result);
+        }
+        return false;
+    }
+
+    private boolean validatePostgresConnection(SetupConfig config) {
+        // Succeed if either admin (for fresh DB creation) or app user (for existing DB) can connect.
+        return validateAdminConnection(config) || validateAppConnection(config);
     }
 
     private boolean validateOracleConnection(SetupConfig config) {
@@ -288,6 +416,10 @@ public class DatabaseManager {
     }
 
     public boolean importSeedData(SetupConfig config) {
+        return importSeedData(config, false);
+    }
+
+    private boolean importSeedData(SetupConfig config, boolean strictPorts) {
         Path sourceDir = config.getSourceDir();
 
         // Check prerequisites before running
@@ -306,7 +438,7 @@ public class DatabaseManager {
 
         // Step 1: Run console-setup-alt.sh to create configuration files
         System.out.println("  Running console setup...");
-        if (!runConsoleSetup(productDir, config)) {
+        if (!runConsoleSetup(productDir, config, false, strictPorts)) {
             System.err.println("  Console setup failed.");
             return false;
         }
@@ -350,7 +482,14 @@ public class DatabaseManager {
         return true;
     }
 
-    private Path findProductDirectory(Path sourceDir) {
+    public Path findProductDirectory(Path sourceDir) {
+        if (sourceDir == null) {
+            return null;
+        }
+        // Allow passing a prebuilt server product directory directly
+        if (Files.exists(sourceDir.resolve("console-setup-alt.sh"))) {
+            return sourceDir;
+        }
         // Product is built at: org.idempiere.p2/target/products/org.adempiere.server.product/<os>/<ws>/<arch>
         // Try OS-specific path first, then fall back to linux (which has the same scripts)
         Path productsBase = sourceDir.resolve("org.idempiere.p2/target/products/org.adempiere.server.product");
@@ -384,18 +523,13 @@ public class DatabaseManager {
         return null;
     }
 
-    private boolean runConsoleSetup(Path productDir, SetupConfig config) {
+    private boolean runConsoleSetup(Path productDir, SetupConfig config, boolean dbExists, boolean strictPorts) {
         Path consoleSetup = productDir.resolve("console-setup-alt.sh");
         if (!Files.exists(consoleSetup)) {
             System.err.println("  console-setup-alt.sh not found in product directory.");
             return false;
         }
 
-        // Build input for console-setup-alt.sh (following hengsin's approach)
-        // Format: JAVA_HOME, JAVA_OPTIONS, IDEMPIERE_HOME, KEY_STORE_PASS, KEY_STORE_ON, KEY_STORE_OU,
-        //         KEY_STORE_O, KEY_STORE_L, KEY_STORE_S, KEY_STORE_C, IDEMPIERE_HOST, IDEMPIERE_PORT,
-        //         IDEMPIERE_SSL_PORT, SSL (N), DB_TYPE (2=postgres), DB_HOST, DB_PORT, DB_NAME,
-        //         DB_USER, DB_PASS, DB_SYSTEM, MAIL_HOST, MAIL_USER, MAIL_PASS, MAIL_ADMIN, SAVE (Y)
         String javaHome = detectJavaHome();
         if (javaHome == null) {
             System.err.println("  JAVA_HOME not found. Please set JAVA_HOME environment variable.");
@@ -403,50 +537,34 @@ public class DatabaseManager {
         }
         javaHome = toBashPath(javaHome);
         String productDirPath = toBashPath(productDir.toAbsolutePath().toString());
-        String dbTypeNum = "postgresql".equals(config.getDbType()) ? "2" : "1";
 
-        // Use higher ports by default to avoid conflicts with common services
-        // 8080/8443 are often in use by other applications
-        int httpPort = findAvailablePort(8880, 9080);
-        int httpsPort = findAvailablePort(8843, 9443);
+        int httpPort;
+        int httpsPort;
+        if (strictPorts) {
+            httpPort = config.getHttpPort() > 0 ? config.getHttpPort() : 8080;
+            httpsPort = config.getHttpsPort() > 0 ? config.getHttpsPort() : 8443;
+        } else {
+            int preferredHttp = config.getHttpPort() > 0 ? config.getHttpPort() : 8880;
+            int preferredHttps = config.getHttpsPort() > 0 ? config.getHttpsPort() : 8843;
+            httpPort = findAvailablePort(preferredHttp, 9080);
+            httpsPort = findAvailablePort(preferredHttps, 9443);
+        }
 
-        StringBuilder input = new StringBuilder();
-        input.append(javaHome).append("\n");           // JAVA_HOME
-        input.append("-Xmx2048M").append("\n");        // JAVA_OPTIONS
-        input.append(productDirPath).append("\n");     // IDEMPIERE_HOME
-        input.append("myPassword").append("\n");       // KEY_STORE_PASS
-        input.append("idempiere.org").append("\n");    // KEY_STORE_ON
-        input.append("iDempiere").append("\n");        // KEY_STORE_OU
-        input.append("iDempiere").append("\n");        // KEY_STORE_O
-        input.append("myTown").append("\n");           // KEY_STORE_L
-        input.append("CA").append("\n");               // KEY_STORE_S
-        input.append("US").append("\n");               // KEY_STORE_C
-        input.append("0.0.0.0").append("\n");          // IDEMPIERE_HOST
-        input.append(httpPort).append("\n");           // IDEMPIERE_PORT
-        input.append(httpsPort).append("\n");          // IDEMPIERE_SSL_PORT
-        input.append("N").append("\n");                // SSL
-        input.append(dbTypeNum).append("\n");          // DB_TYPE (2=postgresql)
-        input.append(config.getDbHost()).append("\n"); // DB_HOST
-        input.append(config.getDbPort()).append("\n"); // DB_PORT
-        input.append(config.getDbName()).append("\n"); // DB_NAME
-        input.append(config.getDbUser()).append("\n"); // DB_USER
-        input.append(config.getDbPass()).append("\n"); // DB_PASS
-        input.append(config.getDbAdminPass()).append("\n"); // DB_SYSTEM
-        input.append("0.0.0.0").append("\n");          // MAIL_HOST
-        input.append("info").append("\n");             // MAIL_USER
-        input.append("info").append("\n");             // MAIL_PASS
-        input.append("info@idempiere").append("\n");   // MAIL_ADMIN
-        input.append("Y").append("\n");                // SAVE
+        boolean keystoreExists = Files.isRegularFile(productDir.resolve("jettyhome/etc/keystore"));
+        String input = buildConsoleSetupInput(
+                javaHome, productDirPath, config, httpPort, httpsPort, keystoreExists, dbExists);
 
         Map<String, String> env = Map.of(
                 "CONSOLE_SETUP_BATCH_MODE", "Y",
-                "PGPASSWORD", config.getDbAdminPass()
+                "PGPASSWORD", dbExists
+                        ? (config.getDbPass() != null ? config.getDbPass() : "")
+                        : (config.getDbAdminPass() != null ? config.getDbAdminPass() : "")
         );
 
         // Pipe input via stdin directly (avoids printf escaping issues with Windows paths)
         String scriptPath = toBashPath(consoleSetup.toAbsolutePath().toString());
         ProcessRunner.RunResult result = processRunner.runQuietInDirWithEnvAndInput(
-                productDir, env, input.toString(),
+                productDir, env, input,
                 "bash", scriptPath
         );
 
@@ -456,11 +574,12 @@ public class DatabaseManager {
             return false;
         }
 
-        // Verify that myEnvironment.sh was actually created
+        // Verify that myEnvironment.sh and idempiere.properties were created
         Path myEnvScript = productDir.resolve("utils/myEnvironment.sh");
-        if (!Files.exists(myEnvScript)) {
-            System.err.println("  Console setup completed but myEnvironment.sh was not created.");
-            System.err.println("  This usually indicates a database connection validation failure.");
+        Path idempiereProps = productDir.resolve("idempiere.properties");
+        if (!Files.exists(myEnvScript) || !Files.exists(idempiereProps)) {
+            System.err.println("  Console setup completed but expected configuration files were not created.");
+            System.err.println("  This usually indicates a database connection or port validation failure.");
             System.err.println("  Console setup output (last 30 lines):");
             printLastLines(result.output(), 30);
             return false;
@@ -480,6 +599,60 @@ public class DatabaseManager {
         fixGetVarScript(productDir.resolve("utils/getVar.sh"));
 
         return true;
+    }
+
+    /**
+     * Builds stdin lines matching {@code org.compiere.install.console.ConfigurationConsole#doSetup()}.
+     * When {@code keystoreExists} is true, the 6 keystore DN prompts (ON/OU/O/L/S/C) are skipped by iDempiere.
+     * When {@code dbExists} is true, iDempiere validates the app user directly without requiring DB admin credentials.
+     */
+    String buildConsoleSetupInput(
+            String javaHome,
+            String idempiereHome,
+            SetupConfig config,
+            int httpPort,
+            int httpsPort,
+            boolean keystoreExists,
+            boolean dbExists
+    ) {
+        String dbTypeNum = "postgresql".equals(config.getDbType()) ? "2" : "1";
+        String httpHost = (config.getHttpHost() != null && !config.getHttpHost().isBlank())
+                ? config.getHttpHost() : "0.0.0.0";
+        String javaOpts = (config.getJavaOptions() != null && !config.getJavaOptions().isBlank())
+                ? config.getJavaOptions() : "-Xmx2048M";
+        String keystorePass = (config.getKeystorePass() != null && !config.getKeystorePass().isBlank())
+                ? config.getKeystorePass() : "myPassword";
+
+        StringBuilder input = new StringBuilder();
+        input.append(javaHome).append("\n");                      // JAVA_HOME
+        input.append(javaOpts).append("\n");                      // JAVA_OPTIONS
+        input.append(idempiereHome).append("\n");                 // IDEMPIERE_HOME
+        input.append(keystorePass).append("\n");                  // KEY_STORE_PASS
+        if (!keystoreExists) {
+            input.append("idempiere.org").append("\n");           // KEY_STORE_ON
+            input.append("iDempiere").append("\n");               // KEY_STORE_OU
+            input.append("iDempiere").append("\n");               // KEY_STORE_O
+            input.append("myTown").append("\n");                  // KEY_STORE_L
+            input.append("CA").append("\n");                      // KEY_STORE_S
+            input.append("US").append("\n");                      // KEY_STORE_C
+        }
+        input.append(httpHost).append("\n");                      // IDEMPIERE_HOST
+        input.append(httpPort).append("\n");                      // IDEMPIERE_PORT
+        input.append(httpsPort).append("\n");                     // IDEMPIERE_SSL_PORT
+        input.append(dbExists ? "Y" : "N").append("\n");          // DB Already Exists? (Y/N)
+        input.append(dbTypeNum).append("\n");                     // DB_TYPE (1=oracle, 2=postgresql)
+        input.append(config.getDbHost()).append("\n");            // DB_HOST
+        input.append(config.getDbPort()).append("\n");            // DB_PORT
+        input.append(config.getDbName()).append("\n");            // DB_NAME
+        input.append(config.getDbUser()).append("\n");            // DB_USER
+        input.append(config.getDbPass()).append("\n");            // DB_PASS
+        input.append(config.getDbAdminPass()).append("\n");       // DB_SYSTEM
+        input.append("0.0.0.0").append("\n");                     // MAIL_HOST
+        input.append("info").append("\n");                        // MAIL_USER
+        input.append("info").append("\n");                        // MAIL_PASS
+        input.append("info@idempiere").append("\n");              // MAIL_ADMIN
+        input.append("Y").append("\n");                           // SAVE
+        return input.toString();
     }
 
     private void fixLineEndings(Path file) {
@@ -546,18 +719,20 @@ public class DatabaseManager {
     }
 
     private void copyDirectory(Path source, Path target) throws IOException {
-        Files.walk(source).forEach(sourcePath -> {
-            try {
-                Path targetPath = target.resolve(source.relativize(sourcePath));
-                if (Files.isDirectory(sourcePath)) {
-                    Files.createDirectories(targetPath);
-                } else {
-                    Files.copy(sourcePath, targetPath, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        try (var stream = Files.walk(source)) {
+            stream.forEach(sourcePath -> {
+                try {
+                    Path targetPath = target.resolve(source.relativize(sourcePath));
+                    if (Files.isDirectory(sourcePath)) {
+                        Files.createDirectories(targetPath);
+                    } else {
+                        Files.copy(sourcePath, targetPath, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                    }
+                } catch (IOException e) {
+                    throw new RuntimeException(e);
                 }
-            } catch (IOException e) {
-                throw new RuntimeException(e);
-            }
-        });
+            });
+        }
     }
 
     public boolean runMigrations(SetupConfig config) {
@@ -577,8 +752,10 @@ public class DatabaseManager {
             return true;
         }
 
+        String pgPassword = config.getDbPass() != null ? config.getDbPass()
+                : (config.getDbAdminPass() != null ? config.getDbAdminPass() : "");
         Map<String, String> env = Map.of(
-                "PGPASSWORD", config.getDbAdminPass(),
+                "PGPASSWORD", pgPassword,
                 "IDEMPIERE_HOME", toBashPath(productDir.toAbsolutePath().toString())
         );
 
@@ -620,14 +797,14 @@ public class DatabaseManager {
             if (config.isUseDocker()) {
                 // Use docker exec to run psql inside the container
                 result = processRunner.run(
-                        "docker", "exec", config.getDockerContainerName(),
+                        resolveDockerCmd(), "exec", config.getDockerContainerName(),
                         "psql", "-U", config.getDbUser(),
                         "-d", config.getDbName(),
                         "-tAc", "SELECT COUNT(*) FROM ad_client"
                 );
             } else {
                 // Use local psql client
-                Map<String, String> env = Map.of("PGPASSWORD", config.getDbPass());
+                Map<String, String> env = Map.of("PGPASSWORD", config.getDbPass() != null ? config.getDbPass() : "");
                 result = processRunner.runWithEnv(env,
                         "psql", "-h", config.getDbHost(),
                         "-p", String.valueOf(config.getDbPort()),
@@ -638,6 +815,21 @@ public class DatabaseManager {
             }
             // If query fails (table doesn't exist), database is empty
             return !result.isSuccess();
+        } else if ("oracle".equals(config.getDbType())) {
+            String query = "SELECT 1 FROM AD_CLIENT WHERE ROWNUM = 1;";
+            ProcessRunner.RunResult result;
+            if (config.isUseDocker()) {
+                result = runOracleQueryInDocker(
+                        config.getOracleDockerContainer(),
+                        config.getDbUser() + "/" + config.getDbPass() + "@//localhost:1521/XEPDB1",
+                        query
+                );
+            } else {
+                String connStr = config.getDbUser() + "/" + config.getDbPass() + "@"
+                        + config.getDbHost() + ":" + config.getDbPort() + "/" + config.getDbName();
+                result = runOracleQueryLocal(connStr, query);
+            }
+            return !isOracleSelectOneSuccess(result);
         }
         return true;
     }
@@ -665,6 +857,7 @@ public class DatabaseManager {
 
     /**
      * Check Docker daemon status with detailed information.
+     * On WSL/WSLg, also falls back to Windows Docker Desktop ({@code docker.exe}) if {@code docker} fails.
      * @return the current Docker status
      */
     public DockerStatus getDockerStatus() {
@@ -673,8 +866,15 @@ public class DatabaseManager {
             return DockerStatus.RUNNING;
         }
 
-        // On Linux, check if it's a permission issue (user not in docker group)
-        if (IS_LINUX) {
+        if (DockerCheck.isWsl()) {
+            String wslCmd = DockerCheck.resolveDockerCommand(processRunner);
+            if (!"docker".equals(wslCmd)) {
+                return DockerStatus.RUNNING;
+            }
+        }
+
+        // On Linux (non-WSL), check if it's a permission issue (user not in docker group)
+        if (IS_LINUX && !DockerCheck.isWsl()) {
             String output = result.output();
             if (output != null && (
                     output.contains("permission denied") ||
@@ -686,6 +886,10 @@ public class DatabaseManager {
         }
 
         return DockerStatus.NOT_RUNNING;
+    }
+
+    private String resolveDockerCmd() {
+        return DockerCheck.resolveDockerCommand(processRunner);
     }
 
     /**
@@ -764,7 +968,7 @@ public class DatabaseManager {
 
     private ProcessRunner.RunResult runOracleQueryInDocker(String containerName, String connStr, String sql) {
         String command = "echo \"" + escapeForShell(sql) + "\" | sqlplus -S -L " + connStr;
-        return processRunner.run("docker", "exec", containerName, "sh", "-lc", command);
+        return processRunner.run(resolveDockerCmd(), "exec", containerName, "sh", "-lc", command);
     }
 
     private ProcessRunner.RunResult runOracleQueryLocal(String connStr, String sql) {

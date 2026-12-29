@@ -54,7 +54,7 @@ import java.util.concurrent.Callable;
 )
 public class SetupDevEnvCommand implements Callable<Integer> {
 
-    @Option(names = "--ide", description = "Target IDE (default: eclipse)", defaultValue = "eclipse")
+    @Option(names = "--ide", description = "Target IDE: eclipse, vscode, idea, or none (default: eclipse)", defaultValue = "eclipse")
     String ide;
 
     @Option(names = "--db", description = "Database type: postgresql or oracle (default: postgresql)", defaultValue = "postgresql")
@@ -109,8 +109,11 @@ public class SetupDevEnvCommand implements Callable<Integer> {
     @Option(names = "--skip-workspace", description = "Skip Eclipse workspace setup")
     boolean skipWorkspace;
 
-    @Option(names = "--include-rest", description = "Also clone idempiere-rest repository")
+    @Option(names = "--include-rest", description = "Also clone and build idempiere-rest as a sibling repository")
     boolean includeRest;
+
+    @Option(names = "--include-mcp", description = "Also clone and build idempiere-mcp as a sibling repository")
+    boolean includeMcp;
 
     @Option(names = "--install-copilot", description = "Install GitHub Copilot plugin in Eclipse")
     boolean installCopilot;
@@ -150,9 +153,10 @@ public class SetupDevEnvCommand implements Callable<Integer> {
     @Override
     public Integer call() {
         String normalizedDbType = dbType.toLowerCase(Locale.ROOT);
+        String normalizedIde = ide != null ? ide.trim().toLowerCase(Locale.ROOT) : "eclipse";
 
         // Validate parameter combinations
-        if (!validateParameters(normalizedDbType)) {
+        if (!validateParameters(normalizedDbType, normalizedIde)) {
             return ExitCodes.VALIDATION_ERROR;
         }
 
@@ -162,11 +166,11 @@ public class SetupDevEnvCommand implements Callable<Integer> {
             return ExitCodes.SUCCESS;
         }
 
-        // Check for headless environment BEFORE doing any work
-        if (!skipWorkspace && isHeadlessEnvironment()) {
+        // Check for headless environment BEFORE doing any work (only Eclipse requires a display)
+        if (!skipWorkspace && "eclipse".equals(normalizedIde) && isHeadlessEnvironment()) {
             System.err.println("Error: Graphical environment not available.");
             System.err.println("Impact: Eclipse setup/import will be skipped; this run is suitable for build/automation only.");
-            System.err.println("Try: idempiere-cli setup-dev-env --skip-workspace --non-interactive");
+            System.err.println("Try: idempiere-cli setup-dev-env --ide=vscode --non-interactive  (or --skip-workspace)");
             return ExitCodes.STATE_ERROR;
         }
 
@@ -178,6 +182,7 @@ public class SetupDevEnvCommand implements Callable<Integer> {
 
         config.setSourceDir(resolvedSourceDir);
         config.setEclipseDir(resolvedEclipseDir);
+        config.setIde(normalizedIde);
         config.setBranch(branch);
         config.setRepositoryUrl(repositoryUrl);
         config.setDbType(normalizedDbType);
@@ -199,6 +204,7 @@ public class SetupDevEnvCommand implements Callable<Integer> {
         config.setSkipDb(skipDb);
         config.setSkipWorkspace(skipWorkspace);
         config.setIncludeRest(includeRest);
+        config.setIncludeMcp(includeMcp);
         config.setInstallCopilot(installCopilot);
         config.setNonInteractive(nonInteractive);
         config.setContinueOnError(continueOnError);
@@ -210,15 +216,19 @@ public class SetupDevEnvCommand implements Callable<Integer> {
      * Validate parameter combinations for consistency.
      * Returns true if validation passes, false if there are errors.
      */
-    private boolean validateParameters(String normalizedDbType) {
+    private boolean validateParameters(String normalizedDbType, String normalizedIde) {
         boolean hasErrors = false;
 
         // Validate IDE selection
-        if (!"eclipse".equalsIgnoreCase(ide)) {
+        if (!"eclipse".equals(normalizedIde)
+                && !"vscode".equals(normalizedIde)
+                && !"idea".equals(normalizedIde)
+                && !"none".equals(normalizedIde)) {
             if (skipWorkspace) {
                 System.err.println("Warning: --ide is ignored when --skip-workspace is set.");
             } else {
-                System.err.println("Error: Unsupported IDE '" + ide + "'. Only 'eclipse' is currently supported.");
+                System.err.println("Error: Unsupported IDE '" + ide
+                        + "'. Supported values: eclipse, vscode, idea, none.");
                 hasErrors = true;
             }
         }

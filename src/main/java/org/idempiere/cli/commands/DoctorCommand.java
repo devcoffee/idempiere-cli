@@ -11,6 +11,7 @@ import org.idempiere.cli.service.DoctorService.CheckEntry;
 import org.idempiere.cli.service.DoctorService.EnvironmentResult;
 import org.idempiere.cli.service.DoctorService.PluginCheckResult;
 import org.idempiere.cli.service.check.CheckResult;
+import org.idempiere.cli.service.check.DockerCheck;
 import org.idempiere.cli.util.CliOutput;
 import org.idempiere.cli.util.ExitCodes;
 import org.idempiere.cli.util.JsonOutput;
@@ -372,17 +373,26 @@ public class DoctorCommand implements Callable<Integer> {
 
         if (dockerEntry != null) {
             boolean daemonNotRunning = dockerEntry.result().message() != null
-                    && dockerEntry.result().message().contains("daemon is not running");
+                    && (dockerEntry.result().message().contains("daemon is not running")
+                        || dockerEntry.result().message().contains("Docker Desktop"));
 
             if (daemonNotRunning) {
                 System.out.println();
-                System.out.println("Docker is installed but the daemon is not running.");
-                if (os.contains("mac")) {
-                    System.out.println("  Start Docker Desktop: open -a Docker");
-                } else if (os.contains("linux")) {
-                    System.out.println("  Start Docker: sudo systemctl start docker");
-                } else if (os.contains("win")) {
-                    System.out.println("  Start Docker Desktop from the Start menu");
+                if (DockerCheck.isWsl()) {
+                    String distro = System.getenv("WSL_DISTRO_NAME");
+                    System.out.println("Docker Desktop is not reachable from WSL.");
+                    System.out.println("  1. Start Docker Desktop on Windows");
+                    System.out.println("  2. Enable WSL integration in Docker Desktop: Settings -> Resources -> WSL Integration"
+                            + (distro != null && !distro.isBlank() ? " -> " + distro : ""));
+                } else {
+                    System.out.println("Docker is installed but the daemon is not running.");
+                    if (os.contains("mac")) {
+                        System.out.println("  Start Docker Desktop: open -a Docker");
+                    } else if (os.contains("linux")) {
+                        System.out.println("  Start Docker: sudo systemctl start docker");
+                    } else if (os.contains("win")) {
+                        System.out.println("  Start Docker Desktop from the Start menu");
+                    }
                 }
             }
             System.out.println();

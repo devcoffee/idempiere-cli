@@ -24,6 +24,8 @@ Java preflight is branch-aware:
 
 ```bash
 idempiere-cli setup-dev-env --with-docker
+idempiere-cli setup-dev-env --ide=vscode --with-docker --non-interactive
+idempiere-cli setup-dev-env --ide=idea --with-docker --non-interactive
 idempiere-cli setup-dev-env --db=oracle --with-docker
 idempiere-cli setup-dev-env --with-docker --skip-workspace --non-interactive
 ```
@@ -104,6 +106,111 @@ Includes:
 - multi-module overview when run at project root
 
 ## Deploy & Distribution
+
+### `dev`
+Clone core & official plugins (`dev clone`), run initial/full `mvnw verify` builds (`dev build`), configure DB + Jetty + Hazelcast (`dev setup`), generate `idempiere.dev.yaml` (`dev init`), or launch iDempiere Equinox from an ephemeral, non-mutating overlay (no Eclipse PDE required).
+
+```bash
+idempiere-cli dev clone --all                             # Clone idempiere, idempiere-rest, idempiere-mcp
+idempiere-cli dev clone --with-rest --with-mcp --build --init
+idempiere-cli dev build                                   # Run mvnw verify for core + official/configured plugins
+idempiere-cli dev build idempiere idempiere-rest idempiere-mcp
+idempiere-cli dev build --plugins-only                    # Rebuild only plugins against core p2 repo
+idempiere-cli dev build --clean                           # Force 'clean verify' (auto-enabled on stale >Java 17 bytecode)
+idempiere-cli dev setup --db-host localhost --db-name idempiere --db-user adempiere --db-pass adempiere --http-port 8080 --https-port 8443
+idempiere-cli dev setup -i                                # Interactive DB + Jetty setup (supports --migrate / --import-seed)
+idempiere-cli dev init                                    # Core only (no subfolder scan)
+idempiere-cli dev init idempiere idempiere-rest idempiere-mcp   # Scan ONLY the listed folders
+idempiere-cli dev init -i                                 # Interactive plugin picker
+idempiere-cli dev init --scan --exclude=old-plugin        # Opt-in full scan with exclusions
+idempiere-cli dev init --plugin=../other-repo/org.example.plugin --sync
+idempiere-cli dev --debug
+idempiere-cli dev --debug --watch
+idempiere-cli dev --debug --watch --daemon                # Run in background (logs to .idp/runtime/<profile>/server.log)
+idempiere-cli dev status                                  # Check running PID, uptime, watcher, and OSGi bundle health
+idempiere-cli dev stop                                    # Gracefully stop the tracked Equinox dev server (--force / --timeout)
+idempiere-cli dev restart [--build] [--daemon|--foreground] # Stop and restart, inheriting previous flags
+idempiere-cli dev --config ./idempiere.dev.yaml --debug --dry-run
+idempiere-cli dev --build --debug --suspend --clean
+```
+
+### `reload`
+Compile and reload an OSGi bundle in a running Equinox dev server via the OSGi console (`update` + `refresh` + `start` + `diag`), or check runtime bundle health.
+
+```bash
+idempiere-cli reload --status
+idempiere-cli reload org.idempiere.mcp.server --build
+```
+
+### `osgi`
+Run any Equinox/Gogo console command against a running dev instance over telnet (handles RFC 1091 `TTYPE` negotiation automatically).
+
+```bash
+idempiere-cli osgi ss rest
+idempiere-cli osgi diag 390
+```
+
+### `rest`
+Protocol-aware helpers for local iDempiere REST API development.
+
+```bash
+idempiere-cli rest token -u SuperUser -p System --client GardenWorld
+eval $(idempiere-cli rest token --export)
+idempiere-cli rest token --json
+```
+
+### `mcp`
+Protocol-aware helpers for local iDempiere MCP Server inspection.
+
+```bash
+idempiere-cli mcp inspect
+idempiere-cli mcp inspect --with-token --client GardenWorld
+idempiere-cli mcp inspect --dry-run
+```
+
+### `ide`
+Synchronize IDE project metadata and generate editor debug/workspace configs (defaults to IntelliJ IDEA `.idea/`; supports `--ide=eclipse` for `.eclipse/*.launch`, `--ide=vscode` for `.classpath`/`.project`/`.vscode/*`/`idempiere-dev.code-workspace`, or `--ide=all`), restore backed-up PDE `.classpath`/`.project` files, or scaffold `AGENTS.md` for AI coding agents. See [IDE Workflows](../jtbd/08-ide-workflows.md).
+
+```bash
+idempiere-cli ide sync                           # Default: IntelliJ IDEA (.idea/, zero tracked-file changes)
+idempiere-cli ide sync --ide=eclipse             # Eclipse Remote Java Application .launch files (jdwp.port / +1)
+idempiere-cli ide sync --ide=vscode              # Opt-in: VS Code / Antigravity / Cursor JDT LS configs
+idempiere-cli ide restore                        # Restore backed-up PDE .classpath/.project files (and remove generated jdt.core.prefs)
+idempiere-cli ide restore --git                  # Also reset tracked .classpath/.project via 'git checkout --' across core and plugins
+idempiere-cli ide ai-init --global               # Install global skill (~/.agents/skills/) & Antigravity always_on rule (~/.gemini/config/rules/)
+idempiere-cli ide ai-init --dir=./my-plugin      # Scaffold AGENTS.md + .agents/skills/ in a plugin or workspace
+idempiere-cli ide ai-init --dir=./my-plugin --append  # Idempotently append/update a fenced section in existing AGENTS.md
+```
+
+### `db`
+Local database lifecycle helpers for applying iDempiere SQL migrations (`RUN_SyncDBDev.sh`) and taking/restoring PostgreSQL snapshots (`pg_dump` custom `.dump` or plain `.sql` via `--format`, restored with `pg_restore` or `psql`). Uses `idempiere.dev.yaml` automatically (`--home` optional).
+
+```bash
+idempiere-cli db migrate
+idempiere-cli db snapshot before-packin                 # Default: --format=custom (.dump)
+idempiere-cli db snapshot before-packin --format=plain  # Plain SQL (.sql), loaded via psql
+idempiere-cli db snapshots                              # Lists snapshots with sidecar metadata
+idempiere-cli db restore before-packin                  # Auto-detects .dump vs .sql
+```
+
+### `pack`
+Git-friendly 2Pack workflows for YAML (`PackOut.yaml`), JSON (`PackOut.json`), and XML (`PackOut.xml`): normalize descriptors (stripping volatile timestamps/audit fields), rebuild valid 2Pack ZIPs, diff 2Packs, and apply via iDempiere REST PackIn (auto-detecting System vs. Tenant).
+
+```bash
+idempiere-cli pack normalize ./2Pack_1.0.0.zip -o ./2pack/my-feature
+idempiere-cli pack diff ./2Pack_v1.zip ./2Pack_v2.zip
+idempiere-cli pack build ./2pack/my-feature -o ./target/my-feature.zip
+idempiere-cli pack apply ./2pack/my-feature --log-migration-script
+```
+
+### `test`
+Run headless JUnit/OSGi Tycho tests for iDempiere core (`org.idempiere.test`) or a plugin repository, with optional JDWP suspend (`-DdebugPort`).
+
+```bash
+idempiere-cli test PoExporterTest
+idempiere-cli test PoExporterTest#testExport --debug --debug-port=5006  # default: runtime.jdwp.port + 1 (or 5006)
+idempiere-cli test PoExporterTest --dry-run
+```
 
 ### `deploy`
 Deploy built JAR to iDempiere instance.

@@ -15,6 +15,7 @@ These skills follow the [SKILL.md format](https://github.com/hengsin/idempiere-s
 | [idempiere-cli-validate-analyze](idempiere-cli-validate-analyze/SKILL.md) | Validate structure, inspect metadata, analyze dependencies |
 | [idempiere-cli-migrate](idempiere-cli-migrate/SKILL.md) | Migrate plugins between iDempiere versions |
 | [idempiere-cli-dist](idempiere-cli-dist/SKILL.md) | Create iDempiere server distribution packages for all platforms |
+| [idempiere-cli-dev-debug](idempiere-cli-dev-debug/SKILL.md) | Run, debug, reload, test, and sync IDE classpaths without Eclipse PDE |
 
 ## Usage with idempiere-cli
 

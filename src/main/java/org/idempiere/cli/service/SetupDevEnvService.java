@@ -2,11 +2,15 @@ package org.idempiere.cli.service;
 
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
+import org.idempiere.cli.model.DevConfig;
 import org.idempiere.cli.model.SetupConfig;
 import org.idempiere.cli.util.CliDefaults;
 import org.idempiere.cli.util.CliOutput;
 import org.idempiere.cli.util.ExitCodes;
 
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Scanner;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -33,6 +37,12 @@ public class SetupDevEnvService {
 
     @Inject
     SessionLogger sessionLogger;
+
+    @Inject
+    DevConfigService devConfigService;
+
+    @Inject
+    IdeSyncService ideSyncService;
 
     public int setup(SetupConfig config) {
         // Start session logging
@@ -193,55 +203,66 @@ public class SetupDevEnvService {
             }
         }
 
-        // Step 4: Eclipse setup
-        boolean eclipseOk = true;
+        // Step 4: IDE / Workspace setup
         if (!config.isSkipWorkspace()) {
-            currentStep++;
-            printStep(currentStep, totalSteps, "Setting up Eclipse JEE");
-            eclipseOk = eclipseManager.detectOrInstall(config);
-            printStepResult(eclipseOk, "Eclipse installation");
-            System.out.println();
-
-            if (!eclipseOk) {
-                hadErrors = true;
-                if (abortIfStepFailed(eclipseOk, config,
-                        "Eclipse installation failed. Aborting.",
-                        "Eclipse installation failed. Aborting. Use --continue-on-error to proceed anyway.")) {
-                    return ExitCodes.IO_ERROR;
-                }
-            }
-
-            if (eclipseOk) {
-                // Step 5: Eclipse plugins
+            if (config.isEclipseIde()) {
+                boolean eclipseOk;
                 currentStep++;
-                printStep(currentStep, totalSteps, "Installing Eclipse plugins");
-                boolean pluginsOk = eclipseManager.installPlugins(config);
-                printStepResult(pluginsOk, "Eclipse plugins");
+                printStep(currentStep, totalSteps, "Setting up Eclipse JEE");
+                eclipseOk = eclipseManager.detectOrInstall(config);
+                printStepResult(eclipseOk, "Eclipse installation");
                 System.out.println();
 
-                if (!pluginsOk) {
+                if (!eclipseOk) {
                     hadErrors = true;
-                    if (abortIfStepFailed(pluginsOk, config,
-                            "Eclipse plugins installation failed. Aborting.",
-                            "Eclipse plugins installation failed. Aborting. Use --continue-on-error to proceed anyway.")) {
+                    if (abortIfStepFailed(eclipseOk, config,
+                            "Eclipse installation failed. Aborting.",
+                            "Eclipse installation failed. Aborting. Use --continue-on-error to proceed anyway.")) {
                         return ExitCodes.IO_ERROR;
                     }
                 }
 
-                // Step 6: Workspace configuration
-                currentStep++;
-                printStep(currentStep, totalSteps, "Configuring Eclipse workspace");
-                boolean workspaceOk = eclipseManager.setupWorkspace(config);
-                printStepResult(workspaceOk, "Eclipse workspace");
-                System.out.println();
+                if (eclipseOk) {
+                    // Step 5: Eclipse plugins
+                    currentStep++;
+                    printStep(currentStep, totalSteps, "Installing Eclipse plugins");
+                    boolean pluginsOk = eclipseManager.installPlugins(config);
+                    printStepResult(pluginsOk, "Eclipse plugins");
+                    System.out.println();
 
-                if (!workspaceOk) {
-                    hadErrors = true;
-                    if (abortIfStepFailed(workspaceOk, config,
-                            "Workspace configuration failed. Aborting.",
-                            "Workspace configuration failed. Aborting. Use --continue-on-error to proceed anyway.")) {
-                        return ExitCodes.IO_ERROR;
+                    if (!pluginsOk) {
+                        hadErrors = true;
+                        if (abortIfStepFailed(pluginsOk, config,
+                                "Eclipse plugins installation failed. Aborting.",
+                                "Eclipse plugins installation failed. Aborting. Use --continue-on-error to proceed anyway.")) {
+                            return ExitCodes.IO_ERROR;
+                        }
                     }
+
+                    // Step 6: Workspace configuration
+                    currentStep++;
+                    printStep(currentStep, totalSteps, "Configuring Eclipse workspace");
+                    boolean workspaceOk = eclipseManager.setupWorkspace(config);
+                    printStepResult(workspaceOk, "Eclipse workspace");
+                    System.out.println();
+
+                    if (!workspaceOk) {
+                        hadErrors = true;
+                        if (abortIfStepFailed(workspaceOk, config,
+                                "Workspace configuration failed. Aborting.",
+                                "Workspace configuration failed. Aborting. Use --continue-on-error to proceed anyway.")) {
+                            return ExitCodes.IO_ERROR;
+                        }
+                    }
+                }
+            } else {
+                currentStep++;
+                printStep(currentStep, totalSteps, "Configuring Eclipse-free dev environment (" + config.getIde() + ")");
+                boolean ideOk = setupLightweightIde(config);
+                printStepResult(ideOk, "Dev config & IDE setup (" + config.getIde() + ")");
+                System.out.println();
+                if (!ideOk) {
+                    hadErrors = true;
                 }
             }
         }
@@ -276,7 +297,10 @@ public class SetupDevEnvService {
         System.out.println("  Repository:  " + config.getRepositoryUrl());
         System.out.println("  Java:        " + getJavaVersionString());
         if (!config.isSkipWorkspace()) {
-            System.out.println("  Eclipse:     " + config.getEclipseDir().toAbsolutePath());
+            System.out.println("  IDE:         " + config.getIde());
+            if (config.isEclipseIde()) {
+                System.out.println("  Eclipse:     " + config.getEclipseDir().toAbsolutePath());
+            }
         }
         if (!config.isSkipDb()) {
             System.out.println("  Database:    " + config.getDbConnectionString());
@@ -291,7 +315,10 @@ public class SetupDevEnvService {
             }
         }
         if (config.isIncludeRest()) {
-            System.out.println("  REST API:    " + CliDefaults.IDEMPIERE_REST_REPO_URL);
+            System.out.println("  REST API:    " + config.getRestRepositoryUrl());
+        }
+        if (config.isIncludeMcp()) {
+            System.out.println("  MCP Server:  " + config.getMcpRepositoryUrl());
         }
         System.out.println();
     }
@@ -356,7 +383,7 @@ public class SetupDevEnvService {
             steps += 2; // build, jython
         }
         if (!config.isSkipWorkspace()) {
-            steps += 3; // eclipse install, plugins, workspace
+            steps += config.isEclipseIde() ? 3 : 1;
         }
         if (!config.isSkipDb()) {
             steps += 1; // database
@@ -393,7 +420,11 @@ public class SetupDevEnvService {
         System.out.println();
         System.out.println("  Source:    " + config.getSourceDir().toAbsolutePath());
         if (!config.isSkipWorkspace()) {
-            System.out.println("  Eclipse:   " + config.getEclipseDir().toAbsolutePath());
+            if (config.isEclipseIde()) {
+                System.out.println("  Eclipse:   " + config.getEclipseDir().toAbsolutePath());
+            } else {
+                System.out.println("  IDE:       " + config.getIde() + " (Eclipse-free via idempiere.dev.yaml)");
+            }
         }
         if (!config.isSkipDb()) {
             System.out.println("  Database:  " + config.getDbConnectionString());
@@ -401,9 +432,14 @@ public class SetupDevEnvService {
         System.out.println();
         System.out.println("  Next steps:");
         if (!config.isSkipWorkspace()) {
-            System.out.println("    1. Launch Eclipse: " + eclipseManager.getEclipseExecutable(config.getEclipseDir()));
-            System.out.println("    2. Select workspace: " + config.getSourceDir().toAbsolutePath());
-            System.out.println("       (Projects are already imported automatically)");
+            if (config.isEclipseIde()) {
+                System.out.println("    1. Launch Eclipse: " + eclipseManager.getEclipseExecutable(config.getEclipseDir()));
+                System.out.println("    2. Select workspace: " + config.getSourceDir().toAbsolutePath());
+                System.out.println("       (Projects are already imported automatically)");
+            } else {
+                System.out.println("    1. Launch dev server: idempiere-cli dev --debug");
+                System.out.println("    2. Attach your editor (" + config.getIde() + ") to JDWP localhost:5005");
+            }
         }
         System.out.println();
         System.out.println("    - Create plugins: idempiere-cli init org.mycompany.myplugin --with-callout");
@@ -415,7 +451,10 @@ public class SetupDevEnvService {
         cmd.append(" --source-dir ").append(config.getSourceDir());
         cmd.append(" --branch ").append(config.getBranch());
         if (!config.isSkipWorkspace()) {
-            cmd.append(" --eclipse-dir ").append(config.getEclipseDir());
+            cmd.append(" --ide ").append(config.getIde());
+            if (config.isEclipseIde()) {
+                cmd.append(" --eclipse-dir ").append(config.getEclipseDir());
+            }
         }
         if (config.isUseDocker()) {
             cmd.append(" --with-docker");
@@ -432,6 +471,9 @@ public class SetupDevEnvService {
         if (config.isIncludeRest()) {
             cmd.append(" --include-rest");
         }
+        if (config.isIncludeMcp()) {
+            cmd.append(" --include-mcp");
+        }
         if (config.isInstallCopilot()) {
             cmd.append(" --install-copilot");
         }
@@ -442,5 +484,59 @@ public class SetupDevEnvService {
             cmd.append(" --continue-on-error");
         }
         return cmd.toString();
+    }
+
+    /**
+     * Generates a starter {@code idempiere.dev.yaml} alongside {@code sourceDir} and runs
+     * {@link IdeSyncService} when {@code --ide=vscode} or {@code --ide=idea} is chosen.
+     */
+    boolean setupLightweightIde(SetupConfig config) {
+        try {
+            Path sourceDir = config.getSourceDir().toAbsolutePath().normalize();
+            Path workspaceRoot = sourceDir.getParent() != null ? sourceDir.getParent() : sourceDir;
+            Path devYaml = workspaceRoot.resolve(DevConfigService.DEFAULT_CONFIG_FILE);
+
+            if (!Files.exists(devYaml)) {
+                java.util.List<Path> scanTargets = new java.util.ArrayList<>();
+                scanTargets.add(sourceDir);
+                if (config.isIncludeRest()) {
+                    Path restDir = sourceManager.resolveSiblingRepoDir(sourceDir, "idempiere-rest");
+                    if (Files.isDirectory(restDir)) {
+                        scanTargets.add(restDir);
+                    }
+                }
+                if (config.isIncludeMcp()) {
+                    Path mcpDir = sourceManager.resolveSiblingRepoDir(sourceDir, "idempiere-mcp");
+                    if (Files.isDirectory(mcpDir)) {
+                        scanTargets.add(mcpDir);
+                    }
+                }
+
+                DevConfigService.DiscoveryResult discovery = devConfigService.discoverWorkspace(
+                        workspaceRoot, sourceDir, java.util.List.of(), java.util.List.of(),
+                        scanTargets, false, java.util.List.of());
+                String yaml = devConfigService.renderDevYaml(
+                        workspaceRoot, discovery, 5005, 12612);
+                Files.writeString(devYaml, yaml, StandardCharsets.UTF_8);
+                System.out.println("  Created " + devYaml);
+            } else {
+                System.out.println("  Keeping existing " + devYaml);
+            }
+
+            if ("vscode".equalsIgnoreCase(config.getIde()) || "idea".equalsIgnoreCase(config.getIde())) {
+                DevConfig devConfig = devConfigService.load(devYaml);
+                try {
+                    DevConfigService.ResolvedRuntime runtime = devConfigService.resolveRuntime(devConfig);
+                    ideSyncService.sync(devConfig, runtime, config.getIde(), "idempiere-dev.code-workspace");
+                    System.out.println("  Generated " + config.getIde() + " debug/workspace configs.");
+                } catch (Exception e) {
+                    System.out.println("  Note: Skipping ide sync until iDempiere product is built (" + e.getMessage() + ")");
+                }
+            }
+            return true;
+        } catch (Exception e) {
+            System.err.println("  Error setting up Eclipse-free IDE config: " + e.getMessage());
+            return false;
+        }
     }
 }

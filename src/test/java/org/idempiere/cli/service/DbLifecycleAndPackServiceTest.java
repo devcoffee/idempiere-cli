@@ -50,14 +50,38 @@ class DbLifecycleAndPackServiceTest {
 
         // Snapshot name validation blocks traversal
         assertEquals("clean-base", DbLifecycleService.validateSnapshotName("clean-base.dump"));
+        assertEquals("clean-base", DbLifecycleService.validateSnapshotName("clean-base.sql"));
         assertThrows(IllegalArgumentException.class, () -> DbLifecycleService.validateSnapshotName("../evil"));
         assertThrows(IllegalArgumentException.class, () -> DbLifecycleService.validateSnapshotName("bad/name"));
+        assertEquals("custom", DbLifecycleService.normalizeFormat(null));
+        assertEquals("plain", DbLifecycleService.normalizeFormat("plain"));
+        assertEquals("plain", DbLifecycleService.normalizeFormat("sql"));
+        assertThrows(IllegalArgumentException.class, () -> DbLifecycleService.normalizeFormat("yaml"));
 
         // Password must never appear in command-line arguments
         Path outDump = tempDir.resolve("snaps/clean-base.dump");
         List<String> snapCmd = dbLifecycleService.buildSnapshotCommand(db, outDump, null);
         assertFalse(String.join(" ", snapCmd).contains("super-secret-value"));
         assertTrue(snapCmd.contains("pg_dump"));
+        assertTrue(snapCmd.contains("-Fc"));
+
+        Path outSql = tempDir.resolve("snaps/clean-base.sql");
+        List<String> plainSnapCmd = dbLifecycleService.buildSnapshotCommand(db, outSql, null, "plain");
+        assertTrue(plainSnapCmd.contains("pg_dump"));
+        assertTrue(plainSnapCmd.contains("-Fp"));
+        assertTrue(plainSnapCmd.contains("--clean"));
+        assertTrue(plainSnapCmd.contains("--no-owner"));
+        assertFalse(String.join(" ", plainSnapCmd).contains("super-secret-value"));
+
+        List<String> plainRestoreCmd = dbLifecycleService.buildRestoreCommand(db, outSql, null, "plain");
+        assertTrue(plainRestoreCmd.contains("psql"));
+        assertTrue(plainRestoreCmd.contains("ON_ERROR_STOP=1"));
+        assertTrue(plainRestoreCmd.contains(outSql.toAbsolutePath().toString()));
+        assertFalse(String.join(" ", plainRestoreCmd).contains("super-secret-value"));
+
+        List<String> dockerPlainRestoreCmd = dbLifecycleService.buildRestoreCommand(db, outSql, "idempiere-pg", "plain");
+        assertTrue(dockerPlainRestoreCmd.contains("psql"));
+        assertFalse(String.join(" ", dockerPlainRestoreCmd).contains("super-secret-value"));
 
         List<String> dockerRestoreCmd = dbLifecycleService.buildRestoreCommand(db, outDump, "idempiere-pg");
         assertTrue(dockerRestoreCmd.get(0).endsWith("docker") || dockerRestoreCmd.get(0).endsWith("docker.exe"));
@@ -68,6 +92,40 @@ class DbLifecycleAndPackServiceTest {
         Files.writeString(tempDir.resolve("RUN_SyncDBDev.sh"), "#!/bin/bash\n", StandardCharsets.UTF_8);
         List<String> migrateCmd = dbLifecycleService.buildMigrateCommand(tempDir, null, List.of());
         assertTrue(String.join(" ", migrateCmd).contains("RUN_SyncDBDev.sh"));
+
+        // Snapshot metadata sidecar round-trip for both .dump and .sql (must NEVER persist password)
+        Path snapDir = tempDir.resolve("snaps");
+        Files.createDirectories(snapDir);
+        Path fakeDump = snapDir.resolve("clean-base.dump");
+        Files.writeString(fakeDump, "PGDMP", StandardCharsets.UTF_8);
+        dbLifecycleService.writeSnapshotMetadata(snapDir, "clean-base", fakeDump, db, "idempiere-pg", tempDir, "custom");
+        Path metaFile = snapDir.resolve("clean-base.dump.meta.json");
+        assertTrue(Files.isRegularFile(metaFile));
+        assertFalse(Files.readString(metaFile, StandardCharsets.UTF_8).contains("super-secret-value"));
+
+        Path fakeSql = snapDir.resolve("clean-plain.sql");
+        Files.writeString(fakeSql, "SELECT 1;\n", StandardCharsets.UTF_8);
+        dbLifecycleService.writeSnapshotMetadata(snapDir, "clean-plain", fakeSql, db, null, tempDir, "plain");
+        assertTrue(Files.isRegularFile(snapDir.resolve("clean-plain.sql.meta.json")));
+
+        List<DbLifecycleService.SnapshotInfo> listed = dbLifecycleService.listSnapshots(snapDir);
+        assertEquals(2, listed.size());
+        DbLifecycleService.SnapshotInfo customInfo = listed.stream()
+                .filter(s -> s.file().getFileName().toString().equals("clean-base.dump"))
+                .findFirst().orElseThrow();
+        assertNotNull(customInfo.metadata());
+        assertEquals("127.0.0.1", customInfo.metadata().dbHost());
+        assertEquals(5433, customInfo.metadata().dbPort());
+        assertEquals("idempiere_dev", customInfo.metadata().dbName());
+        assertEquals("adempiere", customInfo.metadata().dbUser());
+        assertEquals("idempiere-pg", customInfo.metadata().dockerContainer());
+        assertEquals("custom", customInfo.metadata().format());
+
+        DbLifecycleService.SnapshotInfo plainInfo = listed.stream()
+                .filter(s -> s.file().getFileName().toString().equals("clean-plain.sql"))
+                .findFirst().orElseThrow();
+        assertNotNull(plainInfo.metadata());
+        assertEquals("plain", plainInfo.metadata().format());
     }
 
     @Test

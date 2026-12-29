@@ -141,7 +141,9 @@ idempiere-cli test PoExporterTest --debug
 
 ```bash
 # Snapshot PostgreSQL before risky AD/SQL changes, run migrations, or restore
-idempiere-cli db snapshot before-change
+# (--home is optional when idempiere.dev.yaml is present; supports --format=custom|plain)
+idempiere-cli db snapshot before-change [--format=plain]
+idempiere-cli db snapshots
 idempiere-cli db migrate
 idempiere-cli db restore before-change
 

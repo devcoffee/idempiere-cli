@@ -193,14 +193,16 @@ idempiere-cli test PoExporterTest --debug --dry-run
 Before applying risky migrations, 2Packs, or agentic experiments, snapshot your local PostgreSQL database:
 
 ```bash
-# Create and list local snapshots under .idp/snapshots/
-idempiere-cli db snapshot before-2pack
+# Create and list local snapshots under .idp/snapshots/ (with .meta.json metadata)
+# --home is optional when idempiere.dev.yaml is present; the executed command is always printed
+idempiere-cli db snapshot before-2pack                 # Default: --format=custom (.dump)
+idempiere-cli db snapshot before-2pack --format=plain  # Plain SQL (.sql), restored via psql
 idempiere-cli db snapshots
 
 # Apply pending core SQL migration scripts (wraps RUN_SyncDBDev.sh)
 idempiere-cli db migrate
 
-# Roll back in seconds if needed
+# Roll back in seconds if needed (auto-detects .dump vs .sql)
 idempiere-cli db restore before-2pack
 ```
 

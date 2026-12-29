@@ -183,13 +183,14 @@ idempiere-cli ide ai-init --dir=./my-plugin --append  # Idempotently append/upda
 ```
 
 ### `db`
-Local database lifecycle helpers for applying iDempiere SQL migrations (`RUN_SyncDBDev.sh`) and taking/restoring PostgreSQL snapshots (`pg_dump`/`pg_restore`).
+Local database lifecycle helpers for applying iDempiere SQL migrations (`RUN_SyncDBDev.sh`) and taking/restoring PostgreSQL snapshots (`pg_dump` custom `.dump` or plain `.sql` via `--format`, restored with `pg_restore` or `psql`). Uses `idempiere.dev.yaml` automatically (`--home` optional).
 
 ```bash
 idempiere-cli db migrate
-idempiere-cli db snapshot before-packin
-idempiere-cli db snapshots
-idempiere-cli db restore before-packin
+idempiere-cli db snapshot before-packin                 # Default: --format=custom (.dump)
+idempiere-cli db snapshot before-packin --format=plain  # Plain SQL (.sql), loaded via psql
+idempiere-cli db snapshots                              # Lists snapshots with sidecar metadata
+idempiere-cli db restore before-packin                  # Auto-detects .dump vs .sql
 ```
 
 ### `pack`

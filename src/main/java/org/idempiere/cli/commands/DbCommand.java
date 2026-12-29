@@ -41,8 +41,8 @@ public class DbCommand {
         @Option(names = {"-c", "--config"}, description = "Path to idempiere.dev.yaml (default: auto-discover)")
         Path configPath;
 
-        @Option(names = {"--dir"}, description = "iDempiere directory containing RUN_SyncDBDev.sh")
-        Path idempiereDir;
+        @Option(names = {"--home"}, description = "iDempiere home directory containing RUN_SyncDBDev.sh (optional when idempiere.dev.yaml is present)")
+        Path idempiereHome;
 
         @Option(names = {"--prop-file"}, description = "Optional idempiere.properties path passed to RUN_SyncDBDev.sh")
         Path propFile;
@@ -59,9 +59,9 @@ public class DbCommand {
         @Override
         public Integer call() {
             try {
-                Optional<Path> dirOpt = dbLifecycleService.resolveIdempiereDir(idempiereDir, configPath);
+                Optional<Path> dirOpt = dbLifecycleService.resolveIdempiereDir(idempiereHome, configPath);
                 if (dirOpt.isEmpty()) {
-                    System.err.println("Error: Could not locate iDempiere directory. Pass --dir or create idempiere.dev.yaml.");
+                    System.err.println("Error: Could not locate iDempiere home directory. Pass --home or create idempiere.dev.yaml.");
                     return ExitCodes.STATE_ERROR;
                 }
                 int exit = dbLifecycleService.runMigrate(dirOpt.get(), propFile, migrationFolders, dryRun);
@@ -75,7 +75,7 @@ public class DbCommand {
 
     @Command(
             name = "snapshot",
-            description = "Create a local PostgreSQL snapshot (.dump) before migrations or testing",
+            description = "Create a local PostgreSQL snapshot (.dump custom or .sql plain) before migrations or testing",
             mixinStandardHelpOptions = true
     )
     public static class SnapshotSubcommand implements Callable<Integer> {
@@ -86,11 +86,14 @@ public class DbCommand {
         @Option(names = {"-c", "--config"}, description = "Path to idempiere.dev.yaml")
         Path configPath;
 
-        @Option(names = {"--dir"}, description = "iDempiere directory containing idempiereEnv.properties")
-        Path idempiereDir;
+        @Option(names = {"--home"}, description = "iDempiere home directory containing idempiereEnv.properties (optional when idempiere.dev.yaml is present)")
+        Path idempiereHome;
 
         @Option(names = {"--snapshot-dir"}, description = "Directory for storing snapshot files")
         Path snapshotDir;
+
+        @Option(names = {"--format"}, description = "Snapshot format: custom (.dump, default) or plain (.sql)", defaultValue = "custom")
+        String format;
 
         @Option(names = {"--docker-container"}, description = "Run pg_dump inside this Docker container")
         String dockerContainer;
@@ -119,11 +122,11 @@ public class DbCommand {
         @Override
         public Integer call() {
             try {
-                Path resolvedDir = dbLifecycleService.resolveIdempiereDir(idempiereDir, configPath).orElse(null);
+                Path resolvedDir = dbLifecycleService.resolveIdempiereDir(idempiereHome, configPath).orElse(null);
                 DbConfig db = dbLifecycleService.resolveDbConfig(resolvedDir, dbHost, dbPort, dbName, dbUser, dbPass);
                 Path targetSnapDir = dbLifecycleService.resolveSnapshotDir(snapshotDir, configPath);
 
-                Path outFile = dbLifecycleService.createSnapshot(db, targetSnapDir, name, dockerContainer, dryRun);
+                Path outFile = dbLifecycleService.createSnapshot(db, targetSnapDir, name, dockerContainer, resolvedDir, format, dryRun);
                 if (!dryRun) {
                     long sizeKb = Files.size(outFile) / 1024;
                     System.out.println("Snapshot saved: " + outFile + " (" + sizeKb + " KB)");
@@ -141,24 +144,27 @@ public class DbCommand {
 
     @Command(
             name = "restore",
-            description = "Restore a saved PostgreSQL snapshot (.dump)",
+            description = "Restore a saved PostgreSQL snapshot (.dump custom or .sql plain)",
             mixinStandardHelpOptions = true
     )
     public static class RestoreSubcommand implements Callable<Integer> {
 
-        @Parameters(index = "0", description = "Snapshot name to restore")
+        @Parameters(index = "0", description = "Snapshot name (or filename with .dump/.sql) to restore")
         String name;
 
         @Option(names = {"-c", "--config"}, description = "Path to idempiere.dev.yaml")
         Path configPath;
 
-        @Option(names = {"--dir"}, description = "iDempiere directory containing idempiereEnv.properties")
-        Path idempiereDir;
+        @Option(names = {"--home"}, description = "iDempiere home directory containing idempiereEnv.properties (optional when idempiere.dev.yaml is present)")
+        Path idempiereHome;
 
         @Option(names = {"--snapshot-dir"}, description = "Directory containing snapshot files")
         Path snapshotDir;
 
-        @Option(names = {"--docker-container"}, description = "Run pg_restore inside this Docker container")
+        @Option(names = {"--format"}, description = "Snapshot format override: custom (.dump) or plain (.sql); auto-detected if omitted")
+        String format;
+
+        @Option(names = {"--docker-container"}, description = "Run pg_restore/psql inside this Docker container")
         String dockerContainer;
 
         @Option(names = {"--db-host"}, description = "PostgreSQL host override")
@@ -176,7 +182,7 @@ public class DbCommand {
         @Option(names = {"--db-pass"}, description = "PostgreSQL password override")
         String dbPass;
 
-        @Option(names = {"--dry-run"}, description = "Print pg_restore command without executing it")
+        @Option(names = {"--dry-run"}, description = "Print restore command without executing it")
         boolean dryRun;
 
         @Inject
@@ -185,11 +191,11 @@ public class DbCommand {
         @Override
         public Integer call() {
             try {
-                Path resolvedDir = dbLifecycleService.resolveIdempiereDir(idempiereDir, configPath).orElse(null);
+                Path resolvedDir = dbLifecycleService.resolveIdempiereDir(idempiereHome, configPath).orElse(null);
                 DbConfig db = dbLifecycleService.resolveDbConfig(resolvedDir, dbHost, dbPort, dbName, dbUser, dbPass);
                 Path targetSnapDir = dbLifecycleService.resolveSnapshotDir(snapshotDir, configPath);
 
-                dbLifecycleService.restoreSnapshot(db, targetSnapDir, name, dockerContainer, dryRun);
+                dbLifecycleService.restoreSnapshot(db, targetSnapDir, name, dockerContainer, format, dryRun);
                 if (!dryRun) {
                     System.out.println("Snapshot '" + name + "' restored into " + db.host() + ":" + db.port() + "/" + db.name());
                 }
@@ -232,7 +238,25 @@ public class DbCommand {
                 }
                 for (DbLifecycleService.SnapshotInfo snap : snapshots) {
                     long kb = Math.max(1, snap.sizeBytes() / 1024);
-                    System.out.printf("  %-28s %8d KB  %s%n", snap.name(), kb, snap.modifiedAt());
+                    DbLifecycleService.SnapshotMetadata meta = snap.metadata();
+                    String timestamp = (meta != null && meta.createdAt() != null && !meta.createdAt().isBlank())
+                            ? meta.createdAt()
+                            : snap.modifiedAt().toString();
+                    System.out.printf("  %-28s %8d KB  %s  (%s)%n",
+                            snap.name(), kb, timestamp, snap.file().getFileName());
+                    if (meta != null) {
+                        System.out.println("      DB:     " + meta.dbHost() + ":" + meta.dbPort()
+                                + "/" + meta.dbName() + " (user=" + meta.dbUser() + ", format=" + meta.format() + ")");
+                        if (meta.dockerContainer() != null && !meta.dockerContainer().isBlank()) {
+                            System.out.println("      Docker: " + meta.dockerContainer());
+                        }
+                        if (meta.idempiereHome() != null && !meta.idempiereHome().isBlank()) {
+                            System.out.println("      Home:   " + meta.idempiereHome());
+                        }
+                    } else {
+                        String inferred = snap.file().getFileName().toString().endsWith(".sql") ? "plain" : "custom";
+                        System.out.println("      (no metadata file; format=" + inferred + ")");
+                    }
                 }
                 return ExitCodes.SUCCESS;
             } catch (Exception e) {
